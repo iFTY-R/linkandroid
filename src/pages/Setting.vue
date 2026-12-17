@@ -6,6 +6,7 @@ import SettingCli from '../components/Setting/SettingCli.vue'
 import SettingPython from '../components/Setting/SettingPython.vue'
 import SettingShortcut from '../components/Setting/SettingShortcut.vue'
 import {t} from '../lang'
+import ModelSetting from '../module/Model/ModelSetting.vue'
 
 import {testActionSet, testActionUnset} from '../utils/test'
 import IconBot from '~icons/lucide/bot'
@@ -25,7 +26,7 @@ interface SettingTab {
 
 const tabs: SettingTab[] = [
     {key: 'basic', labelKey: 'page.setting.basic', icon: IconSettings},
-    
+    {key: 'model', labelKey: 'page.setting.model', icon: IconBot},
     {key: 'python', labelKey: 'setting.python.tab', icon: IconPackage},
     {key: 'shortcut', labelKey: 'page.setting.shortcut', icon: IconKeyboard},
     {key: 'cli', labelKey: 'page.setting.cli', icon: IconCode},
@@ -41,7 +42,7 @@ onMounted(() => {
     testActionSet('setting.tab.basic', () => {
         activeTab.value = 'basic'
     })
-    
+    testActionSet('setting.tab.model', () => doSelectTab('model'))
     testActionSet('setting.tab.cli', () => {
         activeTab.value = 'cli'
     })
@@ -64,7 +65,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
     testActionUnset('setting.ready')
     testActionUnset('setting.tab.basic')
-    
+    testActionUnset('setting.tab.model')
     testActionUnset('setting.tab.cli')
     testActionUnset('setting.tab.python')
     testActionUnset('setting.tab.shortcut')
@@ -137,7 +138,8 @@ onBeforeUnmount(() => {
                     <SettingBasic />
                 </div>
             </div>
-            
+            <!-- 模型页内的供应商列表和配置区各自滚动，沿用设置内容区的高度。 -->
+            <ModelSetting v-if="activeTab === 'model'" />
             <div v-show="activeTab === 'python'">
                 <div class="p-6">
                     <div class="text-3xl font-bold mb-6 flex items-center gap-2">

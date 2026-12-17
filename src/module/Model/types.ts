@@ -15,6 +15,8 @@ export type Model = {
     group: string
     types: ModelType[]
     caps?: ModelCaps
+    /** 用户逐项修改的能力优先于供应商列表。 */
+    capOverrides?: ModelCaps
     enabled: boolean
     editable: boolean
     rate?: number

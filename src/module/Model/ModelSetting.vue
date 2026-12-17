@@ -3,6 +3,7 @@ import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {useSettingStore} from '../../store/modules/setting'
 import {useUserStore} from '../../store/modules/user'
 import ModelAddDialog from './components/ModelAddDialog.vue'
+import ModelDiscovery from './components/ModelDiscovery.vue'
 import ModelEditDialog from './components/ModelEditDialog.vue'
 import ProviderAddDialog from './components/ProviderAddDialog.vue'
 import ProviderEditDialog from './components/ProviderEditDialog.vue'
@@ -239,8 +240,15 @@ watch(
                     </div>
                 </div>
                 <div class="mb-3">
-                    <div class="mb-2 font-bold">{{ $t('model.model') }}</div>
-                    <div class="mb-2 text-sm text-gray-400" v-if="provider.id !== 'buildIn'">
+                    <div class="mb-2 flex items-center justify-between">
+                        <span class="font-bold">{{ $t('model.model') }}</span>
+                        <a-button v-if="provider.id !== 'buildIn'" size="small" @click="modelAdd?.show()">
+                            <template #icon><icon-plus /></template>
+                            {{ $t('model.manual') }}
+                        </a-button>
+                    </div>
+                    <ModelDiscovery v-if="provider.id !== 'buildIn'" :key="provider.id" :provider="provider" :url="providerUrl" />
+                    <div class="mb-2 text-sm text-gray-400" v-if="provider.websites.docs && provider.websites.models">
                         {{ $t('common.view') }}
                         <a :href="provider?.websites.docs" target="_blank" class="text-blue-600">
                             {{ provider.title }}
@@ -318,14 +326,6 @@ watch(
                                 </div>
                             </a-collapse-item>
                         </a-collapse>
-                    </div>
-                    <div class="mb-2" v-if="provider.id !== 'buildIn'">
-                        <a-button @click="modelAdd?.show()">
-                            <template #icon>
-                                <icon-plus />
-                            </template>
-                            {{ $t('common.add') }}
-                        </a-button>
                     </div>
                 </div>
             </div>

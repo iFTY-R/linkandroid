@@ -161,6 +161,7 @@ export const modelStore = defineStore('model', {
                                     existingModel.group = model.group
                                     existingModel.types = model.types
                                     existingModel.caps = model.caps || existingModel.caps || {}
+                                    existingModel.capOverrides = model.capOverrides
                                     existingModel.enabled = model.enabled || false
                                 } else {
                                     provider.data.models.push({
@@ -170,6 +171,7 @@ export const modelStore = defineStore('model', {
                                         group: model.group,
                                         types: ['text'],
                                         caps: model.caps || {},
+                                        capOverrides: model.capOverrides,
                                         enabled: model.enabled || false,
                                         editable: true,
                                     })
@@ -443,6 +445,41 @@ export const modelStore = defineStore('model', {
             }
             await this.sync()
         },
+        /** 同步已添加模型的能力，接口未声明的字段沿用本地值。 */
+        async syncCapabilities(providerId: string, rows: Pick<Model, 'id' | 'caps'>[]) {
+            const provider = this.providers.find((p) => p.id === providerId)
+            if (!provider) return
+            const incoming = new Map(rows.map((row) => [row.id, row.caps]))
+            let changed = false
+            for (const saved of provider.data.models) {
+                const caps = incoming.get(saved.id)
+                if (!caps) continue
+                const merged = {...saved.caps, ...caps, ...saved.capOverrides}
+                if (merged.vision !== saved.caps?.vision || merged.tools !== saved.caps?.tools) {
+                    saved.caps = merged
+                    changed = true
+                }
+            }
+            if (changed) await this.sync()
+        },
+        /** 仅启用选中的模型，保留预设能力及用户编辑过的名称和分组。 */
+        async enableModels(providerId: string, selected: Pick<Model, 'id' | 'name' | 'group' | 'caps'>[]) {
+            const provider = this.providers.find((p) => p.id === providerId)
+            if (!provider || !selected.length) return
+            const existing = new Map(provider.data.models.map((item) => [item.id, item]))
+            const additions: Model[] = []
+            for (const item of selected) {
+                const saved = existing.get(item.id)
+                if (saved) {
+                    saved.enabled = true
+                } else {
+                    additions.push({...item, provider: providerId, types: ['text'], enabled: true, editable: true})
+                }
+            }
+            provider.data.models.unshift(...additions)
+            provider.data.enabled = true
+            await this.sync()
+        },
         async modelAdd(providerId: string, model: Partial<Model>) {
             const provider = this.providers.find((p) => p.id === providerId)
             if (!provider) {
@@ -455,6 +492,10 @@ export const modelStore = defineStore('model', {
                 group: model.group || '',
                 types: model.types || ['text'],
                 caps: model.caps || {},
+                capOverrides: {
+                    ...(model.caps?.vision && {vision: true}),
+                    ...(model.caps?.tools && {tools: true}),
+                },
                 enabled: true,
             }
             provider.data.models.unshift(m as any)
@@ -487,8 +528,14 @@ export const modelStore = defineStore('model', {
                 if ('types' in model) {
                     m.types = model.types || ['text']
                 }
-                if ('caps' in model) {
-                    m.caps = model.caps || {}
+                if (model.caps) {
+                    for (const key of ['vision', 'tools'] as const) {
+                        const value = model.caps[key]
+                        if (value !== undefined && value !== !!m.caps?.[key]) {
+                            m.capOverrides = {...m.capOverrides, [key]: value}
+                            m.caps = {...m.caps, [key]: value}
+                        }
+                    }
                 }
                 if ('enabled' in model) {
                     m.enabled = model.enabled as boolean
