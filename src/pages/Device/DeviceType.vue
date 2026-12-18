@@ -16,9 +16,10 @@ const props = defineProps<Props>()
 
 <template>
     <a-tooltip :content="tipText">
-        <div class="h-6 w-6 flex items-center justify-center text-gray-500 rounded text-sm">
+        <div class="inline-flex shrink-0 items-center gap-1">
             <i-mdi-usb v-if="props.type === EnumDeviceType.USB" />
             <i-mdi-wifi v-else-if="props.type === EnumDeviceType.WIFI" />
+            <span>{{ type === EnumDeviceType.USB ? 'USB' : 'Wi-Fi' }}</span>
         </div>
     </a-tooltip>
 </template>

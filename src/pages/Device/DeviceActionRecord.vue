@@ -1,17 +1,29 @@
 <script setup lang="ts">
 import {DeviceRecord} from '../../types/Device'
-import DeviceRecordDialog from './DeviceRecordDialog.vue'
-import {onBeforeUnmount, onMounted, ref} from 'vue'
+import {recordingSessions, showDeviceRecording} from '../../lib/deviceRecording'
+import {computed, nextTick, onBeforeUnmount, onMounted} from 'vue'
 import {testActionSet, testActionUnset} from '../../utils/test'
 
-const recordDialog = ref<InstanceType<typeof DeviceRecordDialog>>()
 const props = defineProps<{
     device: DeviceRecord
+    labeled?: boolean
 }>()
+const emit = defineEmits<{used: []}>()
+const status = computed(() => recordingSessions.get(props.device.id)?.status?.())
+function open() {
+    if (showDeviceRecording(props.device)) emit('used')
+}
+defineExpose({open})
 
 onMounted(() => {
-    testActionSet('device.record.show', () => recordDialog.value?.show(props.device))
-    testActionSet('device.record.fill', (data: any) => recordDialog.value?.testFill(data))
+    testActionSet('device.record.show', () => {
+        showDeviceRecording(props.device)
+    })
+    testActionSet('device.record.fill', async (data: any) => {
+        const session = showDeviceRecording(props.device)
+        await nextTick()
+        session?.fill?.(data)
+    })
 })
 
 onBeforeUnmount(() => {
@@ -22,13 +34,13 @@ onBeforeUnmount(() => {
 
 <template>
     <a-tooltip :content="$t('device.record')">
-        <a-button class="!h-9 !w-9 !p-0" @click="recordDialog?.show(props.device)">
+        <a-button :aria-label="$t('device.record')" :loading="status === 'converting'" @click="open">
             <template #icon>
-                <i-mdi-video class="text-[18px] text-gray-400" />
+                <i-mdi-video class="text-[18px]" :class="status === 'recording' ? 'text-red-500' : 'text-gray-400'" />
             </template>
+            <span v-if="labeled" class="truncate">{{ $t('device.layout.capture') }}</span>
         </a-button>
     </a-tooltip>
-    <DeviceRecordDialog ref="recordDialog" />
 </template>
 
 <style scoped></style>

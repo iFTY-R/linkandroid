@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import {ref} from 'vue'
 import {AppConfig} from '../../config'
+import DeviceConnectionHelp from './DeviceConnectionHelp.vue'
 
-const helpShow = ref(false)
+defineEmits<{pair: []; connect: []}>()
 
 const doHelp = () => {
     window.$mapi.app.openExternal(AppConfig.helpUrl)
@@ -10,32 +10,32 @@ const doHelp = () => {
 </script>
 
 <template>
-    <div class="py-10">
+    <div class="py-4 lg:py-10">
         <div class="text-center">
-            <img class="h-32 m-auto opacity-50" src="./../../assets/image/device-empty.svg" />
+            <img alt="" class="h-20 lg:h-32 m-auto opacity-50" src="./../../assets/image/device-empty.svg" />
         </div>
-        <div class="mt-10 text-center text-lg text-gray-400">
-            <div>{{ $t('device.empty') }}</div>
+        <div role="status" class="mt-4 lg:mt-6 text-center text-lg text-gray-600 dark:text-gray-300">
+            <div>{{ $t('device.startConnection') }}</div>
         </div>
-        <div class="mt-10 text-center">
-            <a-button class="mx-1" @click="helpShow = true">
-                <template #icon>
-                    <i-lucide-book-open class="mr-1" />
-                </template>
-                {{ $t('device.howToConnect') }}
+        <div class="mt-2 px-4 text-center text-sm text-[var(--color-text-2)]">{{ $t('device.usbStart') }}</div>
+        <div class="mt-5 flex flex-wrap justify-center gap-3">
+            <a-button type="primary" @click="$emit('pair')">
+                <template #icon><i-lucide-qr-code /></template>
+                {{ $t('device.wirelessPairing') }}
+            </a-button>
+            <a-button @click="$emit('connect')">
+                <template #icon><i-lucide-link /></template>
+                {{ $t('device.connectNetwork') }}
             </a-button>
         </div>
-        <div v-if="helpShow" class="pt-5 text-center">
-            <div class="inline-block bg-gray-100 dark:bg-gray-700 text-left rounded-lg p-4">
-                <div>① {{ $t('device.enableUsbDebug') }}</div>
-                <div>② {{ $t('device.connectUsb') }}</div>
-                <div class="pt-3">
-                    {{ $t('device.seeMoreDocs') }}
-                    <a href="javascript:;" class="text-link inline-flex items-center gap-1" @click="doHelp">
-                        <i-lucide-book-open />
-                        {{ $t('device.onlineDocs') }}
-                    </a>
-                </div>
+        <div class="mx-auto mt-4 max-w-lg px-4">
+            <DeviceConnectionHelp issue="usb" class="[&>button]:mx-auto [&>button]:text-sm" />
+            <div class="pt-3 text-center text-xs">
+                {{ $t('device.seeMoreDocs') }}
+                <button type="button" class="text-link inline-flex items-center gap-1" @click="doHelp">
+                    <i-lucide-book-open />
+                    {{ $t('device.onlineDocs') }}
+                </button>
             </div>
         </div>
     </div>

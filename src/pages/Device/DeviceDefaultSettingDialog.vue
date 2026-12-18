@@ -3,10 +3,16 @@ import {computed, onMounted, onUnmounted, ref} from 'vue'
 import {testActionSet, testActionUnset} from '../../utils/test'
 import SettingItemYesNo from '../../components/common/SettingItemYesNo.vue'
 import {t} from '../../lang'
+import {scrcpyCapabilities} from '../../lib/scrcpyCapabilities'
+import {frameRates} from '../../lib/mirrorQuality'
+import BluetoothAudio from './bluetooth/BluetoothAudio.vue'
 import {useSettingStore} from '../../store/modules/setting'
 
 const setting = useSettingStore()
+const isWindows = window.$mapi.app.isPlatform('win')
+const windowModes = ['normal', 'left', 'right', 'fullscreen']
 const visible = ref(false)
+const panelSupported = ref(false)
 const formData = ref({
     autoMirror: '',
     dimWhenMirror: '',
@@ -16,10 +22,10 @@ const formData = ref({
     panelShow: '',
     powerSaveBlock: '',
     windowBorderless: '',
+    mirrorWindowMode: 'normal',
 })
 
 const bitratePresets = ['2M', '4M', '6M', '8M', '10M', '12M', '16M', '20M', '40M', '50M']
-const fpsPresets = ['30', '60', '90', '120', '144', '240']
 
 const bitrateValue = computed(() => setting.configGet('Device.videoBitRate', '8M').value)
 const fpsValue = computed(() => setting.configGet('Device.maxFps', '60').value)
@@ -34,9 +40,12 @@ const bitrateOptions = computed(() => {
 })
 
 const fpsOptions = computed(() => {
-    const options = fpsPresets.map((v) => ({label: v, value: v}))
+    const options = frameRates.map((value) => ({
+        label: value === 'unlimited' ? t('mirrorQuality.unlimited') : value,
+        value,
+    }))
     const current = fpsValue.value
-    if (current && !fpsPresets.includes(current)) {
+    if (current && !frameRates.includes(current)) {
         options.unshift({label: `${current} (${t('common.custom')})`, value: current})
     }
     return options
@@ -47,10 +56,14 @@ const show = async () => {
     formData.value.alwaysTop = setting.configGet('Device.alwaysTop', 'no').value
     formData.value.mirrorSound = setting.configGet('Device.mirrorSound', 'no').value
     formData.value.previewImage = setting.configGet('Device.previewImage', 'no').value
-    formData.value.panelShow = setting.configGet('Device.panelShow', 'no').value
+    formData.value.panelShow = setting.configGet('Device.panelShow', isWindows ? 'yes' : 'no').value
     formData.value.powerSaveBlock = setting.configGet('Device.powerSaveBlock', 'yes').value
     formData.value.windowBorderless = setting.configGet('Device.windowBorderless', 'no').value
+    formData.value.mirrorWindowMode = setting.configGet('Device.mirrorWindowMode', 'normal').value || 'normal'
     visible.value = true
+    scrcpyCapabilities().then((client) => {
+        panelSupported.value = !!client?.panel
+    })
 }
 
 const doSubmit = async () => {
@@ -62,6 +75,7 @@ const doSubmit = async () => {
     await setting.setConfig('Device.panelShow', formData.value.panelShow)
     await setting.setConfig('Device.powerSaveBlock', formData.value.powerSaveBlock)
     await setting.setConfig('Device.windowBorderless', formData.value.windowBorderless)
+    if (isWindows) await setting.setConfig('Device.mirrorWindowMode', formData.value.mirrorWindowMode)
     visible.value = false
 }
 
@@ -129,13 +143,14 @@ defineExpose({
                             <SettingItemYesNo v-model="formData.mirrorSound" />
                         </div>
                     </div>
+                    <BluetoothAudio />
                     <div class="flex mb-3">
                         <div class="flex-grow">{{ $t('device.previewImage') }}</div>
                         <div class="">
                             <SettingItemYesNo v-model="formData.previewImage" />
                         </div>
                     </div>
-                    <div class="flex mb-3">
+                    <div v-if="isWindows || panelSupported" class="flex mb-3">
                         <div class="flex-grow">{{ $t('device.panelShow') }}</div>
                         <div class="">
                             <SettingItemYesNo v-model="formData.panelShow" />
@@ -153,10 +168,26 @@ defineExpose({
                             <SettingItemYesNo v-model="formData.windowBorderless" />
                         </div>
                     </div>
+                    <div v-if="isWindows" class="mb-3 flex flex-wrap items-start gap-2">
+                        <div class="flex-1 basis-48">
+                            <div>{{ $t('device.windowMode.title') }}</div>
+                            <div class="text-gray-400 text-xs">{{ $t('device.windowMode.hint') }}</div>
+                        </div>
+                        <a-select
+                            v-model="formData.mirrorWindowMode"
+                            :aria-label="$t('device.windowMode.title')"
+                            style="width: 12rem"
+                            size="small"
+                        >
+                            <a-option v-for="mode in windowModes" :key="mode" :value="mode">
+                                {{ $t('device.windowMode.' + mode) }}
+                            </a-option>
+                        </a-select>
+                    </div>
                     <div class="flex mb-3">
                         <div class="flex-grow">
                             <div>{{ $t('device.videoBitRate') }}</div>
-                            <div class="text-gray-400 text-xs">{{ $t('device.videoBitRateHint') }}</div>
+                            <div class="text-gray-400 text-xs">{{ $t('mirrorQuality.globalRateTip') }}</div>
                         </div>
                         <div class="">
                             <a-select
@@ -173,7 +204,7 @@ defineExpose({
                     <div class="flex mb-3">
                         <div class="flex-grow">
                             <div>{{ $t('device.maxFps') }}</div>
-                            <div class="text-gray-400 text-xs">{{ $t('device.maxFpsHint') }}</div>
+                            <div class="text-gray-400 text-xs">{{ $t('mirrorQuality.fpsTip') }}</div>
                         </div>
                         <div class="">
                             <a-select

@@ -3,14 +3,21 @@ import {computed, onMounted, onUnmounted, ref} from 'vue'
 import {testActionSet, testActionUnset} from '../../utils/test'
 import SettingItemYesNo from '../../components/common/SettingItemYesNo.vue'
 import {t} from '../../lang'
+import {scrcpyCapabilities} from '../../lib/scrcpyCapabilities'
+import {frameRates} from '../../lib/mirrorQuality'
 import {useDeviceStore} from '../../store/modules/device'
 import {DeviceRecord, EnumDeviceType} from '../../types/Device'
 import {Dialog} from '../../lib/dialog'
 import {mapError} from '../../lib/error'
 import {parseIPPort} from '../../lib/linkandroid'
+import DeviceAudioInfo from './DeviceAudioInfo.vue'
 
 const deviceStore = useDeviceStore()
+const isWindows = window.$mapi.app.isPlatform('win')
+const windowModes = ['normal', 'left', 'right', 'fullscreen']
 const visible = ref(false)
+const panelSupported = ref(false)
+const sourceSupported = ref(false)
 const formData = ref({
     trayShow: 'no',
     autoMirror: '',
@@ -24,12 +31,12 @@ const formData = ref({
     panelShow: '',
     powerSaveBlock: '',
     windowBorderless: '',
+    mirrorWindowMode: '',
     host: '',
     port: '',
 })
 
 const bitratePresets = ['2M', '4M', '6M', '8M', '10M', '12M', '16M', '20M', '40M', '50M']
-const fpsPresets = ['30', '60', '90', '120', '144', '240']
 
 const videoBitRateOptions = computed(() => {
     const current = formData.value.videoBitRate
@@ -42,8 +49,11 @@ const videoBitRateOptions = computed(() => {
 
 const maxFpsOptions = computed(() => {
     const current = formData.value.maxFps
-    const presets = fpsPresets.map((v) => ({label: v, value: v}))
-    if (current && !fpsPresets.includes(current)) {
+    const presets = frameRates.map((value) => ({
+        label: value === 'unlimited' ? t('mirrorQuality.unlimited') : value,
+        value,
+    }))
+    if (current && !frameRates.includes(current)) {
         presets.unshift({label: `${current} (${t('common.custom')})`, value: current})
     }
     return [{label: t('device.emptyConfigPlaceholder'), value: ''}, ...presets]
@@ -80,57 +90,43 @@ const show = (record: DeviceRecord) => {
     formData.value.panelShow = record.setting?.panelShow || ''
     formData.value.powerSaveBlock = record.setting?.powerSaveBlock || ''
     formData.value.windowBorderless = record.setting?.windowBorderless || ''
+    // 保留继承标记，后续修改默认布局时旧设备也能跟随。
+    formData.value.mirrorWindowMode = record.setting?.mirrorWindowMode || ''
     formData.value.port = record.type === EnumDeviceType.WIFI ? String(parseIPPort(record.id).port) : ''
     formData.value.host = record.type === EnumDeviceType.WIFI ? parseIPPort(record.id).ip : ''
     visible.value = true
+    scrcpyCapabilities().then((client) => {
+        panelSupported.value = !!client?.panel
+        sourceSupported.value = !!client?.audioSource
+    })
 }
 
+const submitting = ref(false)
 const doSubmit = async () => {
-    if (!device.value) return
-    if (device.value.type === EnumDeviceType.WIFI) {
-        const host = formData.value.host.trim()
-        const portStr = formData.value.port.trim()
-        if (!host || !portStr) {
-            Dialog.tipError(t('device.connectPortRequired'))
-            return
-        }
-        const networkPort = parseInt(portStr)
-        if (!Number.isInteger(networkPort) || networkPort < 1 || networkPort > 65535) {
-            Dialog.tipError(t('device.connectPortRequired'))
-            return
-        }
+    if (!device.value || submitting.value) return
+    // 固定本次提交的卡片和设置，异步切换地址期间不再读取表单。
+    const target = device.value
+    const {host, port, ...settings} = formData.value
+    if (target.type === EnumDeviceType.WIFI && !/^\d+$/.test(port.trim())) {
+        Dialog.tipError(t('device.addressInvalid'))
+        return
     }
-    Dialog.loadingOn(t('device.connecting'))
+    submitting.value = true
+    const loadingTip = Dialog.loadingOn(t('device.connecting'))
     try {
-        await deviceStore.updateSetting(device.value.id, {
-            autoMirror: formData.value.autoMirror,
-            trayShow: formData.value.trayShow,
-            dimWhenMirror: formData.value.dimWhenMirror,
-            alwaysTop: formData.value.alwaysTop,
-            mirrorSound: formData.value.mirrorSound,
-            previewImage: formData.value.previewImage,
-            videoBitRate: formData.value.videoBitRate,
-            maxFps: formData.value.maxFps,
-            scrcpyArgs: formData.value.scrcpyArgs,
-            panelShow: formData.value.panelShow,
-            powerSaveBlock: formData.value.powerSaveBlock,
-            windowBorderless: formData.value.windowBorderless,
-        })
-        if (device.value.type === EnumDeviceType.WIFI) {
-            await deviceStore.updateNetworkPort(
-                device.value,
-                formData.value.host.trim(),
-                parseInt(formData.value.port.trim()),
-            )
+        if (target.type === EnumDeviceType.WIFI) {
+            await deviceStore.updateNetworkPort(target, host.trim(), Number(port), settings)
+        } else {
+            await deviceStore.updateSetting(target.id, settings)
         }
-        visible.value = false
+        if (device.value === target) visible.value = false
     } catch (error) {
         Dialog.tipError(mapError(error))
     } finally {
-        Dialog.loadingOff()
+        submitting.value = false
+        loadingTip.close()
     }
 }
-
 const fillForm = (data: Partial<typeof formData.value>) => {
     formData.value = {...formData.value, ...data}
 }
@@ -165,7 +161,7 @@ defineExpose({
             {{ $t('device.settingsFor') }} {{ device?.id }}
         </template>
         <template #footer>
-            <a-button type="primary" @click="doSubmit">
+            <a-button type="primary" :loading="submitting" @click="doSubmit">
                 {{ $t('common.save') }}
             </a-button>
         </template>
@@ -226,13 +222,18 @@ defineExpose({
                             <SettingItemYesNoDefault v-model="formData.mirrorSound" />
                         </div>
                     </div>
+                    <DeviceAudioInfo
+                        :mirror-sound="formData.mirrorSound"
+                        :scrcpy-args="formData.scrcpyArgs"
+                        :source="sourceSupported ? device?.setting?.mirrorAudioSource : ''"
+                    />
                     <div class="flex mb-3">
                         <div class="flex-grow">{{ $t('device.previewImage') }}</div>
                         <div class="">
                             <SettingItemYesNoDefault v-model="formData.previewImage" />
                         </div>
                     </div>
-                    <div class="flex mb-3">
+                    <div v-if="isWindows || panelSupported" class="flex mb-3">
                         <div class="flex-grow">{{ $t('device.panelShow') }}</div>
                         <div class="">
                             <SettingItemYesNoDefault v-model="formData.panelShow" />
@@ -249,6 +250,23 @@ defineExpose({
                         <div class="">
                             <SettingItemYesNoDefault v-model="formData.windowBorderless" />
                         </div>
+                    </div>
+                    <div v-if="isWindows" class="mb-3 flex flex-wrap items-start gap-2">
+                        <div class="flex-1 basis-48">
+                            <div>{{ $t('device.windowMode.title') }}</div>
+                            <div class="text-gray-400 text-xs">{{ $t('device.windowMode.hint') }}</div>
+                        </div>
+                        <a-select
+                            v-model="formData.mirrorWindowMode"
+                            :aria-label="$t('device.windowMode.title')"
+                            style="width: 12rem"
+                            size="small"
+                        >
+                            <a-option value="">{{ $t('device.windowMode.inherit') }}</a-option>
+                            <a-option v-for="mode in windowModes" :key="mode" :value="mode">
+                                {{ $t('device.windowMode.' + mode) }}
+                            </a-option>
+                        </a-select>
                     </div>
                     <div class="flex mb-3">
                         <div class="flex-grow">
@@ -270,7 +288,7 @@ defineExpose({
                     <div class="flex mb-3">
                         <div class="flex-grow">
                             <div>{{ $t('device.maxFps') }}</div>
-                            <div class="text-gray-400 text-xs">{{ $t('device.maxFpsHint') }}</div>
+                            <div class="text-gray-400 text-xs">{{ $t('mirrorQuality.fpsTip') }}</div>
                         </div>
                         <div class="">
                             <a-select

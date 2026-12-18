@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {DeviceRecord} from '../../types/Device'
+import DeviceMenu from './DeviceMenu.vue'
 import DeviceAppManagerDialog from './DeviceAppManagerDialog.vue'
 import DeviceAppInstallDialog from './DeviceAppInstallDialog.vue'
 import {onBeforeUnmount, onMounted, ref} from 'vue'
@@ -9,7 +10,21 @@ const appManagerDialog = ref<InstanceType<typeof DeviceAppManagerDialog> | null>
 const appInstallDialog = ref<InstanceType<typeof DeviceAppInstallDialog> | null>(null)
 const props = defineProps<{
     device: DeviceRecord
+    labeled?: boolean
 }>()
+const emit = defineEmits<{used: []}>()
+
+function manage() {
+    appManagerDialog.value?.show(props.device)
+    emit('used')
+}
+
+function install() {
+    appInstallDialog.value?.show(props.device)
+    emit('used')
+}
+
+defineExpose({manage, install})
 
 onMounted(() => {
     testActionSet('device.appManager.show', () => appManagerDialog.value?.show(props.device))
@@ -24,17 +39,18 @@ onBeforeUnmount(() => {
 
 <template>
     <a-tooltip :content="$t('device.appManagement')">
-        <a-dropdown trigger="hover">
-            <a-button class="!h-9 !w-9 !p-0">
+        <DeviceMenu trigger="hover">
+            <a-button :aria-label="$t('device.appManagement')">
                 <template #icon>
                     <i-mdi-android class="text-[18px]" />
                 </template>
+                <span v-if="labeled" class="truncate">{{ $t('device.appManagement') }}</span>
             </a-button>
             <template #content>
-                <a-doption @click="appManagerDialog?.show(props.device)">{{ $t('device.manageApps') }} </a-doption>
-                <a-doption @click="appInstallDialog?.show(props.device)">{{ $t('device.installApp') }} </a-doption>
+                <a-doption @click="manage">{{ $t('device.manageApps') }}</a-doption>
+                <a-doption @click="install">{{ $t('device.installApp') }}</a-doption>
             </template>
-        </a-dropdown>
+        </DeviceMenu>
     </a-tooltip>
     <DeviceAppManagerDialog ref="appManagerDialog" />
     <DeviceAppInstallDialog ref="appInstallDialog" />

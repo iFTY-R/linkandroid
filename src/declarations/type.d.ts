@@ -1,4 +1,9 @@
 import type {UpdaterAsset, UpdaterBlocker, UpdaterDownloadChannel, UpdaterState} from '../lib/updater'
+import type {MirrorHostListener, ShellController} from '../types/Device'
+import type {MirrorControls, ProfileChange, ProfileResult, ProfileState} from '../../electron/lib/shortcutProfiles'
+import type {BackupEntry} from '../types/Backup'
+import type {TransferOptions, TransferResult} from '../../electron/mapi/adb/download'
+import type {FileOperation, FileOperationOptions} from '../../electron/mapi/adb/fileOperation'
 
 type DefsPage = {
     onShow: (cb: Function) => void
@@ -20,6 +25,7 @@ type DefsPage = {
     ipcSend: (channel: string, type: string, data?: any) => void
 }
 type DefsMapi = {
+    bluetooth: typeof import('../../electron/mapi/bluetooth/render').default
     app: {
         getPreload: () => Promise<string>
         resourcePathResolve: (filePath: string) => Promise<string>
@@ -109,7 +115,9 @@ type DefsMapi = {
         getClipboardText: () => Promise<string>
         setClipboardText: (text: string) => Promise<void>
         getClipboardImage: () => Promise<string>
+        readDeviceClipboard: () => Promise<import('../../electron/mapi/app/lib/deviceClipboard').DeviceClipboard>
         setClipboardImage: (image: string) => Promise<void>
+        saveScreenshot: (path: string, base64: string) => Promise<void>
         getUserAgent: () => string
         toast: (
             msg: string,
@@ -141,6 +149,7 @@ type DefsMapi = {
         ensureAienv: () => Promise<{ok: boolean; error?: string}>
     }
     config: {
+        previewDesktopOpacity: (value: number | null) => void
         get: (key: string, defaultValue: any = null) => Promise<any>
         set: (key: string, value: any) => Promise<void>
         all: () => Promise<any>
@@ -170,10 +179,12 @@ type DefsMapi = {
         delete: (sql: string, params: any = []) => Promise<any>
     }
     file: {
+        uploadSource: typeof import('../../electron/mapi/file/basic').BasicFileOps.uploadSource
+        backup: typeof import('../../electron/mapi/file/render').default.backup
         fullPath: (path: string) => Promise<string>
         exists: (path: string, option?: {isDataPath?: boolean}) => Promise<boolean>
         isDirectory: (path: string, option?: {isDataPath?: boolean}) => Promise<boolean>
-        mkdir: (path: string, option?: {isDataPath?: boolean}) => Promise<void>
+        mkdir: (path: string, option?: {isDataPath?: boolean; exclusive?: boolean}) => Promise<void>
         list: (
             path: string,
             option?: {isDataPath?: boolean},
@@ -209,6 +220,7 @@ type DefsMapi = {
             option?: {
                 isDataPath?: boolean
                 overwrite?: boolean
+                atomicReplace?: boolean
             },
         ) => Promise<void>
         temp: (ext: string = 'tmp', prefix: string = 'file', suffix: string = '') => Promise<string>
@@ -242,7 +254,11 @@ type DefsMapi = {
                 properties?: 'multiSelections'[]
             } = {},
         ) => Promise<string | null>
-        openDirectory: (options: {} = {}) => Promise<string | null>
+        openDirectory(options: {
+            title?: string
+            properties: ['openDirectory', 'multiSelections']
+        }): Promise<string[] | null>
+        openDirectory(options?: {}): Promise<string | null>
         openSave: (options: {} = {}) => Promise<string | null>
         pathForFile: (file: File) => string
         ext: (path: string) => Promise<string>
@@ -406,13 +422,14 @@ type DefsMapi = {
         spawnShell: (
             args: string[],
             option?: {
+                successExitCodes?: number[]
                 stdout?: Function | null
                 stderr?: Function | null
                 success?: Function | null
                 error?: Function | null
             },
             deviceId?: string,
-        ) => Promise<string>
+        ) => Promise<ShellController>
         devices: () => Promise<any>
         screencap: (serial: string) => Promise<string>
         screenrecord: (
@@ -431,23 +448,55 @@ type DefsMapi = {
             limitReached: boolean
         }>
         watch: (callback: (type: string, data: any) => void) => Promise<void>
+        backupSerial: (id: string) => Promise<string>
+        backupRemove: (
+            id: string,
+            serial: string,
+            source: string,
+            entry: BackupEntry,
+            runId: string,
+            signal: AbortSignal,
+        ) => Promise<'removed' | 'missing' | 'changed'>
+        backupCheck: (id: string, source: string) => Promise<void>
+        backupScan: (id: string, source: string, signal: AbortSignal) => Promise<BackupEntry[]>
+        fileLinkTarget: (serial: string, path: string) => Promise<string>
+        fileOperation: (
+            serial: string,
+            operation: FileOperation,
+            source: string,
+            target: string,
+            options?: FileOperationOptions,
+        ) => Promise<void>
+        openUploadedFile: (serial: string, path: string) => Promise<void>
+        createUploadFolder: (serial: string, path: string) => Promise<'created' | 'exists'>
+        fileRestrictions: (
+            serial: string,
+            folder: string,
+        ) => Promise<
+            | {restricted: string[]; readOnly: string[]; folderReadOnly: boolean}
+            | string[]
+            | 'denied'
+            | 'unavailable'
+            | null
+        >
         fileList: (serial: string, filePath: string) => Promise<any>
         filePush: (
             serial: string,
             localPath: string,
             devicePath: string,
-            options?: {
-                progress: Function | null
-            },
-        ) => Promise<void>
+            options?: TransferOptions | null,
+        ) => Promise<TransferResult>
+        filePreview: (
+            serial: string,
+            devicePath: string,
+            options: {signal: AbortSignal},
+        ) => Promise<{bytes: Uint8Array}>
         filePull: (
             serial: string,
             devicePath: string,
             localPath: string,
-            options?: {
-                progress: Function | null
-            },
-        ) => Promise<any>
+            options?: TransferOptions | null,
+        ) => Promise<TransferResult>
         fileDelete: (serial: string, devicePath: string) => Promise<void>
         install: (serial: string, localPath: string) => Promise<void>
         uninstall: (serial: string, packageName: string) => Promise<void>
@@ -467,7 +516,7 @@ type DefsMapi = {
                 success?: (data: any) => void
                 error?: (msg: string) => void
             },
-        ) => Promise<any>
+        ) => Promise<ShellController>
         scannerConnect: (
             password: string,
             onStatus?: (status: string, error?: string) => void,
@@ -500,7 +549,12 @@ type DefsMapi = {
         >
     }
     scrcpy: {
-        getBinPath: (returnEmptyWhenDefault: boolean = false) => Promise<string>
+        onToolbarAction: (listener: (id: string, action: string) => void) => () => void
+        onHostEvent: (listener: MirrorHostListener) => () => void
+        releaseHost: (id: string) => Promise<void>
+        offlineHost: (id: string) => Promise<void>
+        getBinPath: (returnEmptyWhenDefault?: boolean) => Promise<string>
+        getResources: () => Promise<Record<'client' | 'server' | 'font', {path: string; size: number | null; error?: string}>>
         spawnShell: (
             args: string[],
             option?: {
@@ -528,6 +582,9 @@ type DefsMapi = {
         mirror: (
             serial: string,
             option: {
+                mainScreen?: boolean
+                mirrorId?: string
+                onQuickAction?: (action: string) => void
                 title?: string
                 args?: string[]
                 stdout?: (data: string, process: any) => void
@@ -538,7 +595,7 @@ type DefsMapi = {
                 maxLogLines?: number
                 successExitCodes?: number[]
             },
-        ) => Promise<any>
+        ) => Promise<ShellController>
     }
     serve: {
         start: () => Promise<number>
@@ -547,6 +604,11 @@ type DefsMapi = {
         getAddress: () => Promise<string>
         getToken: () => Promise<string>
         shortcutsSync: () => Promise<boolean>
+        setMirrorControls: (deviceId: string, mirrorId: string, controls: MirrorControls | null) => Promise<boolean>
+        shortcutProfiles: () => Promise<ProfileState>
+        saveShortcutProfiles: (revision: number, change: ProfileChange) => Promise<ProfileResult>
+        pasteText: (deviceId: string, mirrorId: string, text: string) => Promise<boolean>
+        followPanel: (deviceId: string, buttonId: string) => Promise<void>
     }
     power: {
         start: (reason?: 'prevent-app-suspension' | 'prevent-display-sleep') => Promise<number>
@@ -570,6 +632,7 @@ type DefsMapi = {
         resetTaskTrigger: (taskId: number) => Promise<void>
     }
     project: {
+        moveDeviceTargets: (oldId: string, newId: string) => Promise<void>
         save: (data: {
             id?: number
             name: string

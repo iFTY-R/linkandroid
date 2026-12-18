@@ -5,6 +5,14 @@ import PageNav from './../components/PageNav.vue'
 import {AppConfig} from '../config'
 import AppQuitConfirm from '../components/AppQuitConfirm.vue'
 import TaskScheduledRepairHost from '../components/TaskScheduledRepairHost.vue'
+import BackupPrompt from '../components/BackupPrompt.vue'
+import DeviceMirrorAudioDialog from '../pages/Device/DeviceMirrorAudioDialog.vue'
+import DeviceMirrorHost from '../pages/Device/DeviceMirrorHost.vue'
+import DeviceMirrorControls from '../pages/Device/DeviceMirrorControls.vue'
+import {mirrorControlsDialog} from '../lib/mirrorControls'
+import {audioSession} from '../lib/mirrorAudio'
+import DeviceRecordDialog from '../pages/Device/DeviceRecordDialog.vue'
+import {recordingSessions} from '../lib/deviceRecording'
 import {useDragWindow} from '../components/common/dragWindow'
 import {isDev} from '../lib/env'
 import {t} from '../lang'
@@ -105,11 +113,20 @@ const doDebugToggle = () => {
                 <div class="flex-grow overflow-y-auto">
                     <router-view></router-view>
                 </div>
+                <DeviceMirrorHost />
             </div>
         </div>
     </div>
     <AppQuitConfirm ref="appQuitConfirm" />
     <TaskScheduledRepairHost />
+    <BackupPrompt />
+    <DeviceMirrorControls ref="mirrorControlsDialog" />
+    <DeviceMirrorAudioDialog
+        v-if="audioSession"
+        :key="audioSession.controller.mirrorId"
+        :session="audioSession"
+    />
+    <DeviceRecordDialog v-for="[id, session] in recordingSessions" :key="id" :session="session" />
     <!-- 调试弹窗 -->
     <template v-if="isDev">
         <div class="fixed top-10 left-0 z-50">
