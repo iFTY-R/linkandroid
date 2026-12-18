@@ -11,6 +11,7 @@ const routes = [
             {path: 'ai', component: () => import('./pages/Ai.vue')},
             {path: 'task', component: () => import('./pages/Task.vue')},
             {path: 'setting', component: () => import('./pages/Setting.vue')},
+            {path: 'help', component: () => import('./pages/Help.vue')},
         ],
     },
     {

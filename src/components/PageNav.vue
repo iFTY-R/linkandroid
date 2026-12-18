@@ -18,6 +18,8 @@ const activeTab = computed(() => {
             return 'ai'
         case '/task':
             return 'task'
+        case '/help':
+            return 'help'
         case '/setting':
             return 'setting'
     }
@@ -75,7 +77,14 @@ const activeTab = computed(() => {
                 <div class="text-sm">{{ $t('nav.setting') }}</div>
             </a>
         </div>
-        <div></div>
+        <router-link
+            class="page-nav-item block text-center py-3"
+            :class="{active: activeTab === 'help'}"
+            to="/help"
+        >
+            <div class="flex justify-center"><i-lucide-circle-question-mark class="text-xl" /></div>
+            <div class="text-sm">{{ $t('help.title') }}</div>
+        </router-link>
     </div>
 </template>
 
