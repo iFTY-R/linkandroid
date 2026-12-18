@@ -6,7 +6,6 @@
  */
 import {nextTick, onMounted, onUnmounted, type Ref} from 'vue'
 import {testActionSet, testActionUnset} from '../../utils/test'
-import {firstEnabledModel} from '../../support/agent/agentModel'
 import type {useTaskFiles} from './useTaskFiles'
 import type {RunDeviceConfig} from './TaskRunDeviceSelectDialog.vue'
 
@@ -23,10 +22,9 @@ type EditorForm = {
 type Context = {
     formData: Ref<EditorForm>
     files: ReturnType<typeof useTaskFiles>
-    chatPanel: Ref<any>
     devicePreviewPanel: Ref<any>
     runDeviceConfig: Ref<RunDeviceConfig>
-    rightTab: Ref<'preview' | 'chat' | 'docs'>
+    rightTab: Ref<'preview' | 'docs'>
     fillForm: (data: any) => void
     doSave: () => Promise<void>
     doRun: () => Promise<void>

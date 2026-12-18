@@ -55,88 +55,105 @@ const formatTime = (value: string) => {
 }
 
 const load = async () => {
-    if (!target.value?.uuid) return
+    const task = target.value
+    if (!task?.uuid) return
     loading.value = true
+    versions.value = []
     activeSeq.value = -1
     activeDiff.value = []
     try {
-        const data = await window.$mapi.history.list(target.value.uuid)
+        const data = await window.$mapi.history.list(task.uuid)
+        if (target.value !== task || !visible.value) return
         versions.value = data.versions || []
         if (versions.value.length > 0) {
-            await window.$mapi.history.markRead(target.value.uuid)
+            await window.$mapi.history.markRead(task.uuid)
+            if (target.value !== task || !visible.value) return
             emit('read')
         }
     } catch (e: any) {
+        if (target.value !== task || !visible.value) return
         Dialog.tipError(mapError(e))
         versions.value = []
     } finally {
-        loading.value = false
+        if (target.value === task) loading.value = false
     }
 }
 
 const doCompare = async (version: HistoryVersion) => {
-    if (!target.value?.uuid) return
+    const task = target.value
+    if (!task?.uuid) return
     try {
-        const payload = await window.$mapi.history.read(target.value.uuid, version.seq)
+        const payload = await window.$mapi.history.read(task.uuid, version.seq)
+        if (target.value !== task || !visible.value) return
         activeSeq.value = version.seq
         activeDiff.value = payload?.diff || []
         activeTitle.value = `${sourceLabel(version.source)} · ${formatTime(version.at)}`
     } catch (e: any) {
-        Dialog.tipError(mapError(e))
+        if (target.value === task && visible.value) Dialog.tipError(mapError(e))
     }
 }
 
-const doRestore = (version: HistoryVersion) => {
-    if (!target.value?.uuid || restoring.value) return
-    Dialog.confirm(t('task.history.restoreConfirm')).then(async () => {
-        restoring.value = true
-        try {
-            const payload = await window.$mapi.history.read(target.value!.uuid, version.seq)
-            if (!payload) {
-                Dialog.tipError(t('task.history.restoreFailed', {error: 'NotFound'}))
-                return
-            }
-            const row = await window.$mapi.db.first('SELECT * FROM task WHERE uuid = ?', [target.value!.uuid])
-            if (!row) {
-                Dialog.tipError(t('task.history.restoreFailed', {error: 'TaskNotFound'}))
-                return
-            }
-            if ((row.code || '') !== payload.code) {
-                const diff = buildLineDiff(row.code || '', payload.code)
-                await window.$mapi.history
-                    .record({
-                        uuid: target.value!.uuid,
-                        taskName: row.name,
-                        source: 'restore',
-                        previousCode: row.code || '',
-                        nextCode: payload.code,
-                        diff,
-                        stats: diffStats(diff),
-                    })
-                    .catch(() => {})
-            }
-            await window.$mapi.project.save({
-                id: row.id,
-                name: row.name,
-                description: row.description || '',
-                requirement: row.requirement || '',
-                code: payload.code,
-                language: row.language || 'python',
-            })
-            await window.$mapi.history.markRead(target.value!.uuid).catch(() => {})
-            Dialog.tipSuccess(t('task.history.restoreSuccess'))
-            emit('restored', payload.code)
-            visible.value = false
-        } catch (e: any) {
-            Dialog.tipError(t('task.history.restoreFailed', {error: mapError(e)}))
-        } finally {
-            restoring.value = false
+const doRestore = async (version: HistoryVersion) => {
+    const task = target.value
+    if (!task?.uuid || restoring.value || loading.value) return
+    const {uuid} = task
+    const {seq} = version
+    const isCurrent = () => visible.value && target.value === task && task.uuid === uuid
+    restoring.value = true
+    try {
+        const confirmed = await Dialog.confirm(t('task.history.restoreConfirm'))
+        if (!confirmed || !isCurrent() || !versions.value.some((item) => item.seq === seq)) return
+        const payload = await window.$mapi.history.read(uuid, seq)
+        if (!isCurrent()) return
+        if (!payload) {
+            Dialog.tipError(t('task.history.restoreFailed', {error: 'NotFound'}))
+            return
         }
-    })
+        const row = await window.$mapi.db.first('SELECT * FROM task WHERE uuid = ?', [uuid])
+        if (!isCurrent()) return
+        if (!row) {
+            Dialog.tipError(t('task.history.restoreFailed', {error: 'TaskNotFound'}))
+            return
+        }
+        if ((row.code || '') !== payload.code) {
+            const diff = buildLineDiff(row.code || '', payload.code)
+            await window.$mapi.history
+                .record({
+                    uuid,
+                    taskName: row.name,
+                    source: 'restore',
+                    previousCode: row.code || '',
+                    nextCode: payload.code,
+                    diff,
+                    stats: diffStats(diff),
+                })
+                .catch(() => {})
+        }
+        if (!isCurrent()) return
+        await window.$mapi.project.save({
+            id: row.id,
+            name: row.name,
+            description: row.description || '',
+            requirement: row.requirement || '',
+            code: payload.code,
+            language: row.language || 'python',
+        })
+        await window.$mapi.history.markRead(uuid).catch(() => {})
+        if (!isCurrent()) return
+        Dialog.tipSuccess(t('task.history.restoreSuccess'))
+        emit('restored', payload.code)
+        visible.value = false
+    } catch (e) {
+        if (isCurrent()) Dialog.tipError(t('task.history.restoreFailed', {error: mapError(e)}))
+    } finally {
+        if (target.value === task) restoring.value = false
+    }
 }
 
 const show = (value: HistoryTarget) => {
-    target.value = value
+    // 每次打开都生成独立目标，避免上次加载的版本被用于本次恢复。
+    target.value = {...value}
+    restoring.value = false
     visible.value = true
     load().then()
 }

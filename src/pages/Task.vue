@@ -118,14 +118,14 @@ const runStatusText = (status: string) => {
 }
 
 const doRefresh = async () => {
-    Dialog.loadingOn(t('common.refresh'))
+    const loading = Dialog.loadingOn(t('common.refresh'))
     try {
         await loadData()
         
     } catch (e) {
         Dialog.tipError(mapError(e))
     } finally {
-        Dialog.loadingOff()
+        loading.close()
     }
 }
 
@@ -170,11 +170,11 @@ const doExportAll = async () => {
     await transfer.doExportAll()
 }
 
-const deleteRecord = async (record: TaskRecord) => {
+const deleteRecord = async ({id, uuid}: Pick<TaskRecord, 'id' | 'uuid'>) => {
     try {
-        await window.$mapi.project.remove(record.id)
-        if (record.uuid) {
-            await window.$mapi.history.remove(record.uuid).catch(() => {})
+        await window.$mapi.project.remove(id)
+        if (uuid) {
+            await window.$mapi.history.remove(uuid).catch(() => {})
         }
         Dialog.tipSuccess(t('task.deleteSuccess'))
         await loadData()
@@ -184,9 +184,14 @@ const deleteRecord = async (record: TaskRecord) => {
 }
 
 const doDelete = async (record: TaskRecord) => {
-    Dialog.confirm(t('task.deleteConfirm', {name: record.name})).then(async () => {
-        await deleteRecord(record)
-    })
+    const {id, uuid, name} = record
+    try {
+        const confirmed = await Dialog.confirm(t('task.deleteConfirm', {name}))
+        if (!confirmed || !filterRecords.value.some((item) => item.id === id && item.uuid === uuid)) return
+        await deleteRecord({id, uuid})
+    } catch (e) {
+        Dialog.tipError(mapError(e))
+    }
 }
 
 const doTestDelete = async (record: TaskRecord) => {
@@ -245,14 +250,13 @@ const doShowRunRecord = (record: TaskRecord) => {
 }
 
 const doClearAllRunRecords = async () => {
-    Dialog.confirm(t('task.clearAllRunRecordsAllConfirm')).then(async () => {
-        try {
-            await window.$mapi.db.delete('DELETE FROM task_run')
-            Dialog.tipSuccess(t('task.runRecordsCleared'))
-        } catch (e) {
-            Dialog.tipError(mapError(e))
-        }
-    })
+    try {
+        if (!(await Dialog.confirm(t('task.clearAllRunRecordsAllConfirm')))) return
+        await window.$mapi.db.delete('DELETE FROM task_run')
+        Dialog.tipSuccess(t('task.runRecordsCleared'))
+    } catch (e) {
+        Dialog.tipError(mapError(e))
+    }
 }
 
 const doTestClearAllRunRecords = async () => {

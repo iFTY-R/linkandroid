@@ -103,7 +103,7 @@ const runDeviceConfig = ref<RunDeviceConfig>({
     deviceIds: [],
     autoRepair: true,
 })
-const rightTab = ref<'preview' | 'chat' | 'docs'>('preview')
+const rightTab = ref<'preview' | 'docs'>('preview')
 
 const deviceOptions = computed(() => {
     return deviceStore.records
@@ -214,14 +214,15 @@ const openHistory = () => {
     })
 }
 
-const doShowHistory = () => {
-    if (!formData.value.uuid) return
-    if (files.hasDirty.value) {
-        // Restoring a version overwrites the current code; save or discard first.
-        Dialog.confirm(t('task.history.unsavedConfirm')).then(() => openHistory())
-        return
+const doShowHistory = async () => {
+    const task = formData.value
+    if (!task.uuid) return
+    try {
+        if (files.hasDirty.value && !(await Dialog.confirm(t('task.history.unsavedConfirm')))) return
+        if (visible.value && formData.value === task) openHistory()
+    } catch (e) {
+        Dialog.tipError(mapError(e))
     }
-    openHistory()
 }
 
 const onHistoryRestored = async () => {
@@ -564,12 +565,7 @@ const tryAutoRepair = async (failureLog: string) => {
     }
     if (!(await hasTaskChatModel())) return
     const deviceId = runDeviceIds.value[0] || selectedDeviceId.value
-    const requirement = (
-        formData.value.requirement ||
-        chatPanel.value?.getLastRequirement() ||
-        formData.value.name ||
-        ''
-    ).trim()
+    const requirement = (formData.value.requirement || formData.value.name || '').trim()
     logPanel.value?.printSystem(t('task.repairStarted'))
     isRunning.value = true
     let result
@@ -679,30 +675,33 @@ const doRenameFile = async (fromPath: string, toPath: string) => {
     }
 }
 
-const doRemoveFile = (path: string) => {
-    Dialog.confirm(t('task.file.deleteConfirm', {path})).then(async () => {
-        try {
-            await files.removeFile(formData.value.id, path)
-        } catch (e) {
-            Dialog.tipError(mapFileError(e))
-        }
-    })
+const doRemoveFile = async (path: string) => {
+    const task = formData.value
+    const {id} = task
+    try {
+        const confirmed = await Dialog.confirm(t('task.file.deleteConfirm', {path}))
+        if (!confirmed || !visible.value || formData.value !== task || task.id !== id) return
+        if (!files.visibleFiles.value.some((file) => file.path === path)) return
+        await files.removeFile(id, path)
+    } catch (e) {
+        Dialog.tipError(mapFileError(e))
+    }
 }
 
-const close = (force = false) => {
-    if (!force && files.hasDirty.value) {
-        Dialog.confirm(t('task.file.unsavedCloseConfirm')).then(() => {
-            visible.value = false
-        })
-        return
+// 编辑器可以在等待确认时重新打开，即使任务 ID 相同也要保护新草稿。
+const close = async (force = false) => {
+    const task = formData.value
+    try {
+        if (!force && files.hasDirty.value && !(await Dialog.confirm(t('task.file.unsavedCloseConfirm')))) return
+        if (formData.value === task) visible.value = false
+    } catch (e) {
+        Dialog.tipError(mapError(e))
     }
-    visible.value = false
 }
 
 const editorTestActions = useTaskEditorTestActions({
     formData,
     files,
-    chatPanel,
     devicePreviewPanel,
     runDeviceConfig,
     rightTab,
@@ -730,7 +729,8 @@ defineExpose({
 <template>
     <div>
         <a-modal
-            v-model:visible="visible"
+            :visible="visible"
+            @cancel="close()"
             width="95vw"
             :footer="false"
             title-align="start"

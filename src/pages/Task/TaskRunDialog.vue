@@ -96,13 +96,13 @@ const showDetail = (record: any) => {
     detailVisible.value = true
 }
 
-const doDeleteRecord = async (record: any) => {
+const doDeleteRecord = async ({id, status}: {id: number; status: string}) => {
     try {
         // 删除「等待中」的记录同时取消排队，避免队列里留着一条没人跑的记录
-        if (record.status === 'pending') {
-            await window.$mapi.task.cancelQueuedRun(record.id)
+        if (status === 'pending') {
+            await window.$mapi.task.cancelQueuedRun(id)
         }
-        await window.$mapi.db.delete('DELETE FROM task_run WHERE id = ?', [record.id])
+        await window.$mapi.db.delete('DELETE FROM task_run WHERE id = ?', [id])
         Dialog.tipSuccess(t('task.runRecordDeleted'))
         await loadData()
     } catch (e) {
@@ -110,10 +110,17 @@ const doDeleteRecord = async (record: any) => {
     }
 }
 
-const doDelete = (record: any) => {
-    Dialog.confirm(t('task.deleteRunRecordConfirm')).then(async () => {
-        await doDeleteRecord(record)
-    })
+const doDelete = async (record: {id: number}) => {
+    const {id} = record
+    const currentTask = taskId.value
+    try {
+        const confirmed = await Dialog.confirm(t('task.deleteRunRecordConfirm'))
+        if (!confirmed || !visible.value || taskId.value !== currentTask) return
+        const current = records.value.find((item) => item.id === id && item.task_id === currentTask)
+        if (current) await doDeleteRecord(current)
+    } catch (e) {
+        Dialog.tipError(mapError(e))
+    }
 }
 
 const doClearAll = async () => {
@@ -127,10 +134,15 @@ const doClearAll = async () => {
     }
 }
 
-const doClear = () => {
-    Dialog.confirm(t('task.clearAllRunRecordsConfirm')).then(async () => {
+const doClear = async () => {
+    const currentTask = taskId.value
+    try {
+        const confirmed = await Dialog.confirm(t('task.clearAllRunRecordsConfirm'))
+        if (!confirmed || !visible.value || taskId.value !== currentTask) return
         await doClearAll()
-    })
+    } catch (e) {
+        Dialog.tipError(mapError(e))
+    }
 }
 
 const close = () => {

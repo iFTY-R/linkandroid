@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {getCurrentInstance, onBeforeMount, onMounted, ref} from 'vue'
 import {Dialog} from './../lib/dialog'
+import {mapError} from '../lib/error'
 import {t} from '../lang'
 import {useDragWindow} from '../components/common/dragWindow'
 
@@ -11,10 +12,13 @@ const {onDragWindowMouseDown} = useDragWindow({
     name: null,
 })
 
-const doQuit = () => {
-    Dialog.confirm(t('common.confirmQuit')).then(() => {
-        window.$mapi.app.quit()
-    })
+const doQuit = async () => {
+    try {
+        if (!(await Dialog.confirm(t('common.confirmQuit')))) return
+        await window.$mapi.app.quit()
+    } catch (error) {
+        Dialog.tipError(mapError(error))
+    }
 }
 
 onBeforeMount(async () => {
@@ -39,9 +43,14 @@ onMounted(() => {
                 <div class="p-2 flex-grow">&nbsp;</div>
             </div>
             <div v-if="!isOsx" class="p-1 leading-4">
-                <div class="inline-block w-6 h-6 leading-6 cursor-pointer hover:text-red-500" @click="doQuit">
+                <button
+                    type="button"
+                    :aria-label="t('common.exit')"
+                    class="inline-block w-6 h-6 leading-6 cursor-pointer hover:text-red-500"
+                    @click="doQuit"
+                >
                     <icon-close class="text-sm" />
-                </div>
+                </button>
             </div>
         </div>
         <div class="window-body">

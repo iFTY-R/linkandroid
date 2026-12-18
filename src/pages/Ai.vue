@@ -182,12 +182,14 @@ const removeSession = async (session: SessionRecord) => {
 }
 
 const doDeleteSession = async (session: SessionRecord) => {
+    const {id, title} = session
     try {
-        await Dialog.confirm(t('ai.deleteConfirm', {name: session.title || t('ai.untitled')}))
-    } catch {
-        return
+        if (!(await Dialog.confirm(t('ai.deleteConfirm', {name: title || t('ai.untitled')})))) return
+        const target = filteredSessions.value.find((item) => item.id === id && item.title === title)
+        if (target) await removeSession(target)
+    } catch (error) {
+        Dialog.tipError(mapError(error))
     }
-    await removeSession(session)
 }
 
 const doShowRename = (session: SessionRecord) => {

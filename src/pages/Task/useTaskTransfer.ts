@@ -56,7 +56,7 @@ export const useTaskTransfer = () => {
     ): Promise<TaskTransferResult> => {
         const result: TaskTransferResult = {imported: [], failed: [...broken], skipped: 0}
         if (targets.length === 0) return result
-        Dialog.loadingOn(t('task.importing'))
+        const loading = Dialog.loadingOn(t('task.importing'))
         try {
             for (const target of targets) {
                 try {
@@ -71,7 +71,7 @@ export const useTaskTransfer = () => {
                 }
             }
         } finally {
-            Dialog.loadingOff()
+            loading.close()
         }
         return result
     }
@@ -85,14 +85,14 @@ export const useTaskTransfer = () => {
         const files = uniquePaths(paths)
         if (files.length === 0) return null
         let preview: ImportPreview[] = []
-        Dialog.loadingOn(t('task.importing'))
+        const loading = Dialog.loadingOn(t('task.importing'))
         try {
             preview = await window.$mapi.project.previewImport(files)
         } catch (e) {
             Dialog.tipError(mapError(e))
             return null
         } finally {
-            Dialog.loadingOff()
+            loading.close()
         }
         const broken: TaskTransferFailure[] = preview
             .filter((item) => !!item.error)
@@ -104,29 +104,33 @@ export const useTaskTransfer = () => {
             ...fresh.map((item) => ({path: item.path, overwrite: false})),
             ...conflicts.map((item) => ({path: item.path, overwrite: true})),
         ]
-        if (conflicts.length === 0) {
-            const result = await applyImport(targets, broken)
-            showImportResult(result)
-            return result
+        // 覆盖确认针对整批文件；取消时连同无冲突项一起跳过，调用者可以立即重试。
+        if (conflicts.length > 0) {
+            const names =
+                conflicts
+                    .slice(0, 3)
+                    .map((item) => item.name)
+                    .join(t('common.listSeparator')) +
+                (conflicts.length > 3 ? t('task.importConflictMore', {count: conflicts.length}) : '')
+            const content =
+                conflicts.length === 1
+                    ? t('task.importOverwriteConfirmOne', {name: conflicts[0].name})
+                    : t('task.importOverwriteConfirmMany', {count: conflicts.length, names})
+            try {
+                const confirmed = await Dialog.confirm(
+                    content,
+                    t('task.importOverwriteTitle'),
+                    t('task.importOverwriteOk'),
+                )
+                if (!confirmed) return null
+            } catch (e) {
+                Dialog.tipError(mapError(e))
+                return null
+            }
         }
-        const names =
-            conflicts
-                .slice(0, 3)
-                .map((item) => item.name)
-                .join(t('common.listSeparator')) +
-            (conflicts.length > 3 ? t('task.importConflictMore', {count: conflicts.length}) : '')
-        const content =
-            conflicts.length === 1
-                ? t('task.importOverwriteConfirmOne', {name: conflicts[0].name})
-                : t('task.importOverwriteConfirmMany', {count: conflicts.length, names})
-        // Dialog.confirm only resolves on OK: cancelling leaves every existing task untouched.
-        return await new Promise((resolve) => {
-            Dialog.confirm(content, t('task.importOverwriteTitle'), t('task.importOverwriteOk')).then(async () => {
-                const result = await applyImport(targets, broken)
-                showImportResult(result)
-                resolve(result)
-            })
-        })
+        const result = await applyImport(targets, broken)
+        showImportResult(result)
+        return result
     }
 
     const doImport = async (): Promise<TaskTransferResult | null> => {
@@ -135,32 +139,37 @@ export const useTaskTransfer = () => {
             properties: ['multiSelections'],
             filters: zipFilters(),
         }
-        const picked: string | string[] | null = await window.$mapi.file.openFile(options)
-        if (!picked) return null
-        return await doImportPaths(Array.isArray(picked) ? picked : [picked])
+        try {
+            const picked: string | string[] | null = await window.$mapi.file.openFile(options)
+            if (!picked) return null
+            return await doImportPaths(Array.isArray(picked) ? picked : [picked])
+        } catch (e) {
+            Dialog.tipError(mapError(e))
+            return null
+        }
     }
 
     const exportTo = async (id: number, targetPath: string) => {
         return await window.$mapi.project.exportToFile(id, targetPath)
     }
 
-    const doExport = async (record: {id: number; name: string}) => {
+    const doExport = async ({id, name}: {id: number; name: string}) => {
         const target = await window.$mapi.file.openSave({
             title: t('task.export'),
-            defaultPath: `${record.name || 'task'}.zip`,
+            defaultPath: `${name || 'task'}.zip`,
             filters: zipFilters(),
         })
         if (!target) return null
-        Dialog.loadingOn(t('task.exporting'))
+        const loading = Dialog.loadingOn(t('task.exporting'))
         try {
-            const result = await exportTo(record.id, target)
+            const result = await exportTo(id, target)
             Dialog.tipSuccess(t('task.exportSuccess', {path: result.path}))
             return result
         } catch (e) {
             Dialog.tipError(mapError(e))
             return null
         } finally {
-            Dialog.loadingOff()
+            loading.close()
         }
     }
 
@@ -171,7 +180,7 @@ export const useTaskTransfer = () => {
     const doExportAll = async () => {
         const dir = await window.$mapi.file.openDirectory({title: t('task.exportAll')})
         if (!dir) return null
-        Dialog.loadingOn(t('task.exporting'))
+        const loading = Dialog.loadingOn(t('task.exporting'))
         try {
             const result = await exportAllTo(dir)
             if (result.failed.length === 0) {
@@ -188,7 +197,7 @@ export const useTaskTransfer = () => {
             Dialog.tipError(mapError(e))
             return null
         } finally {
-            Dialog.loadingOff()
+            loading.close()
         }
     }
 

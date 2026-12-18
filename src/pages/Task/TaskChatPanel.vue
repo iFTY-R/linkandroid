@@ -2,6 +2,7 @@
 import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
 import {t} from '../../lang'
 import {Dialog} from '../../lib/dialog'
+import {mapError} from '../../lib/error'
 import {mapModelError, useModelStore} from '../../module/Model/store/model'
 import {useUserStore} from '../../store/modules/user'
 import ModelSelector from '../../module/Model/ModelSelector.vue'
@@ -299,15 +300,21 @@ const doRenameSession = async (id: number, current: string) => {
 }
 
 const doDeleteSession = async (id: number) => {
+    const businessId = props.businessId
+    const selected = activeSessionId.value
     const record = sessions.value.find((item) => item.id === id)
+    if (!record) return
     try {
-        await Dialog.confirm(t('ai.deleteConfirm', {name: record?.title || t('ai.untitled')}))
-    } catch {
-        return
+        const confirmed = await Dialog.confirm(t('ai.deleteConfirm', {name: record.title || t('ai.untitled')}))
+        if (!confirmed || businessId !== props.businessId || selected !== activeSessionId.value) return
+        if (!sessions.value.some((item) => item.id === id)) return
+        await deleteAgentSession(id)
+        if (businessId !== props.businessId) return
+        if (activeSessionId.value === id) activeSessionId.value = 0
+        await loadSessions()
+    } catch (e) {
+        Dialog.tipError(mapError(e))
     }
-    await deleteAgentSession(id)
-    activeSessionId.value = 0
-    await loadSessions()
 }
 
 const doRenameActive = () => {

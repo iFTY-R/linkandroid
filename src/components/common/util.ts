@@ -141,9 +141,7 @@ export const dataAutoSaveDraft = (
         const value = await result()
         if ('object' === option?.type) {
             if (value) {
-                if (option.confirmText) {
-                    await Dialog.confirm(option.confirmText)
-                }
+                if (option.confirmText && !(await Dialog.confirm(option.confirmText))) return
                 for (const k in value) {
                     if (Object.prototype.hasOwnProperty.call(value, k)) {
                         data[k] = value[k]
@@ -152,14 +150,12 @@ export const dataAutoSaveDraft = (
             }
         } else if ('array' === option?.type) {
             if (Array.isArray(value) && value.length > 0) {
-                if (option.confirmText) {
-                    await Dialog.confirm(option.confirmText)
-                }
+                if (option.confirmText && !(await Dialog.confirm(option.confirmText))) return
                 data.splice(0, data.length, ...value)
             }
         }
     }
-    onMounted(async () => [await load()])
+    onMounted(load)
     watch(
         () => data,
         async (value) => {

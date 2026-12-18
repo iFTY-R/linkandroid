@@ -335,7 +335,7 @@ export const modelStore = defineStore('model', {
             if (!m) {
                 return
             }
-            Dialog.loadingOn(t('common.testing'))
+            const loadingTip = Dialog.loadingOn(t('common.testing'))
             try {
                 const ret = await ModelProvider.chat(
                     t('model.testPrompt'),
@@ -358,7 +358,7 @@ export const modelStore = defineStore('model', {
             } catch (e) {
                 Dialog.tipError(t('common.testFailed') + ' ' + mapModelError(e, provider))
             } finally {
-                Dialog.loadingOff()
+                loadingTip.close()
             }
         },
         async chat(
@@ -402,9 +402,7 @@ export const modelStore = defineStore('model', {
             if (!m) {
                 return {code: -1, msg: 'model not found'}
             }
-            if (option.loading) {
-                Dialog.loadingOn()
-            }
+            const loadingTip = option.loading ? Dialog.loadingOn() : null
             try {
                 return await ModelProvider.chat(prompt, chatParam, {
                     type: provider.type,
@@ -417,9 +415,7 @@ export const modelStore = defineStore('model', {
             } catch (e) {
                 return {code: -1, msg: mapModelError(e, provider)}
             } finally {
-                if (option.loading) {
-                    Dialog.loadingOff()
-                }
+                loadingTip?.close()
             }
         },
         async change(providerId: string, key: '' | 'data.apiKey' | 'data.apiHost' | 'data.enabled', value: any) {
