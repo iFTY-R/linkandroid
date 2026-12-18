@@ -5,7 +5,7 @@ import {TimeUtil} from '../../lib/util'
 import {Apps} from '../app'
 import {FileIndex} from '../file'
 import {Log} from '../log'
-import {spawnShell as spawnScrcpy} from '../scrcpy/spawn'
+import {spawnRecorder} from '../scrcpy/spawn'
 
 // Android screenrecord stops a single clip at 180 seconds by default; pin the
 // value so the UI can tell the user the real limit instead of ending silently
@@ -103,15 +103,9 @@ const recordWithScrcpy = async (
     option: RecordOption,
 ): Promise<RecordController> => {
     const dir = option.localDir || (await FileIndex.tempDir('record'))
-    // MKV is streamable, so a forced kill still leaves a readable file that ffmpeg can convert
     const localPath = path.join(dir, 'record.mkv')
-    try {
-        if (fs.existsSync(localPath)) {
-            fs.unlinkSync(localPath)
-        }
-    } catch (error: any) {
-        Log.info('Record.cleanup.error', {localPath, error: String(error?.message || error)})
-    }
+    // 防止旧文件在启动失败时被误报为本次录制结果。
+    fs.rmSync(localPath, {force: true})
     controller.mode = 'scrcpy'
     controller.devicePath = null
     controller.localPath = localPath
@@ -127,8 +121,28 @@ const recordWithScrcpy = async (
             clearTimeout(limitTimer)
             limitTimer = null
         }
-        if (type === 'error') {
-            option.progress?.('error', {message: controller.errorMessage || message})
+        // 退出前 MKV 可能一直为 0 字节，等录制器收尾后再检查。
+        let file: fs.Stats | undefined
+        try {
+            file = fs.statSync(localPath, {throwIfNoEntry: false})
+        } catch (error) {
+            // 临时占用等读取错误不能证明文件为空，保留来源供重试。
+            option.progress?.('error', {message: String(error), localPath})
+            return
+        }
+        if (!file?.isFile() || file.size === 0) {
+            if (file?.isFile()) {
+                try {
+                    fs.unlinkSync(localPath)
+                } catch (error) {
+                    Log.info('Record.cleanup.error', String(error))
+                }
+            }
+            option.progress?.('error', {message, empty: true})
+            return
+        }
+        if (type === 'error' && !controller.stopRequested) {
+            option.progress?.('error', {message, localPath})
             return
         }
         if (!controller.stopRequested) {
@@ -137,7 +151,11 @@ const recordWithScrcpy = async (
         }
         option.progress?.('success', {limitReached: controller.limitReached})
     }
-    const processControl = await spawnScrcpy(
+    // 回退启动过程中用户仍可能按下停止，待进程就绪后只转发一次。
+    controller.stop = () => {
+        controller.stopRequested = true
+    }
+    const processControl = await spawnRecorder(
         [
             '--serial',
             deviceId,
@@ -151,30 +169,24 @@ const recordWithScrcpy = async (
             'mkv',
             `--record=${localPath}`,
         ],
-        {
-            stderr: (data: string) => {
-                if (data.includes('Encoder failed') || data.includes('err=-38')) {
-                    controller.errorMessage = data.trim()
-                }
-            },
-            success: () => finish('success'),
-            error: (msg: string) => {
-                // A stop that fell through to a forced kill still produced a usable file
-                if (controller.stopRequested) {
-                    finish('success')
-                    return
-                }
-                finish('error', msg)
-            },
-        },
+        (message) => finish('error', message),
+        () => finish('success'),
     )
+    let stopped = false
     controller.stop = () => {
+        if (finished || stopped) return
+        stopped = true
         controller.stopRequested = true
         if (limitTimer) {
             clearTimeout(limitTimer)
             limitTimer = null
         }
         processControl.stop()
+    }
+    if (finished) return controller
+    if (controller.stopRequested) {
+        controller.stop()
+        return controller
     }
     // scrcpy records without any device side limit, so the clip length is enforced here
     limitTimer = setTimeout(() => {
@@ -190,7 +202,6 @@ const recordWithScreenrecord = async (
     option: RecordOption,
     onUnavailable: (message: string) => void,
 ): Promise<RecordController> => {
-    const startTimeInMs = Date.now()
     controller.mode = 'screenrecord'
     controller.devicePath = '/sdcard/LinkAndroid_screenshot_' + TimeUtil.timestampInMs() + '.mp4'
     controller.localPath = null
@@ -215,57 +226,82 @@ const recordWithScreenrecord = async (
     screenrecordArgs.push(controller.devicePath)
 
     const adbPath = resolveAdbBin()
+    const startTimeInMs = Date.now()
+    let finished = false
+    // 停止可能先于手机创建文件。只在设备确认文件不存在或为空时停止重试，
+    // 断线、权限变化等不确定情况仍由原有拉取流程处理。
+    const finishStopped = async () => {
+        const file = controller.devicePath
+        if (file && Date.now() - startTimeInMs < 3000) {
+            // 使用本次内部生成的固定文件名。让设备端用明确的结果标记区分空片段与命令失败。
+            const probe = `if [ -s "${file}" ]; then echo ready; elif [ -r /sdcard ] && [ -x /sdcard ]; then echo empty; fi`
+            const result = await adbShell(['-s', deviceId, 'shell', probe]).catch(() => '')
+            if (result.trim() === 'empty') {
+                await deleteDeviceFile(deviceId, file)
+                option.progress?.('error', {empty: true})
+                return
+            }
+        }
+        option.progress?.('success', {limitReached: false})
+    }
     const shellControl = await Apps.spawnShell([adbPath, ...screenrecordArgs], {
         shell: false,
+        successExitCodes: [0],
         stderr: (data: string) => {
-            if (data.includes('Encoder failed') || data.includes('err=-38')) {
-                controller.errorMessage = data.trim()
-            }
+            controller.errorMessage = data.trim().slice(-1000)
         },
         success: () => {
+            if (finished) return
+            finished = true
+            if (controller.stopRequested) return void finishStopped()
             // Stopped by the device itself (time limit hit) instead of the user
-            if (!controller.stopRequested) {
-                const elapsedSeconds = Math.round((Date.now() - startTimeInMs) / 1000)
-                controller.limitReached = elapsedSeconds >= SCREENRECORD_TIME_LIMIT - 2
-            }
+            const elapsedSeconds = Math.round((Date.now() - startTimeInMs) / 1000)
+            controller.limitReached = elapsedSeconds >= SCREENRECORD_TIME_LIMIT - 2
             option.progress?.('success', {limitReached: controller.limitReached})
         },
         error: (err) => {
-            // The device accepted the command but could not record: fall back to
-            // scrcpy instead of failing outright (e.g. a ROM hiding screenrecord)
-            if (!controller.stopRequested) {
-                const message = controller.errorMessage || err
+            if (finished) return
+            finished = true
+            const message = controller.errorMessage || err
+            if (controller.stopRequested) {
+                // 主动结束 adb 可能返回非零，后续拉取和转码会验证片段。
+                void finishStopped()
+            } else if (Date.now() - startTimeInMs < 3000 && !/offline|disconnected|device .*not found|closed/i.test(message)) {
                 Log.info('Record.screenrecordFailed', {deviceId, message})
                 onUnavailable(message)
-                return
+            } else {
+                // 已开始的片段保留在手机上，避免回退时丢失录制内容。
+                option.progress?.('error', {message, devicePath: controller.devicePath})
             }
-            option.progress?.('error', {message: controller.errorMessage || err})
         },
     })
     controller.stop = () => {
+        if (controller.stopRequested) return
         controller.stopRequested = true
-        shellControl.stop()
+        if (!finished) shellControl.stop()
     }
     return controller
 }
 
 const screenrecord = async (deviceId: string, option: RecordOption = {}): Promise<RecordController> => {
     const controller = createController()
-    // Recording restarts in scrcpy mode must not inherit an earlier user stop
-    controller.stopRequested = false
-
     const fallback = async (message: string) => {
         if ('scrcpy' === controller.mode) {
             option.progress?.('error', {message})
             return
         }
         await deleteDeviceFile(deviceId, controller.devicePath)
-        controller.stopRequested = false
+        if (controller.stopRequested) {
+            // 用户在清理设备文件时已停止，取消尚未启动的回退录制。
+            option.progress?.('error', {empty: true})
+            return
+        }
         try {
-            await recordWithScrcpy(deviceId, controller, option)
+            const starting = recordWithScrcpy(deviceId, controller, option)
             option.progress?.('restart', {mode: 'scrcpy', localPath: controller.localPath, message})
+            await starting
         } catch (error: any) {
-            option.progress?.('error', {message: String(error?.message || error)})
+            option.progress?.('error', {message: String(error?.message || error), empty: true})
         }
     }
 
