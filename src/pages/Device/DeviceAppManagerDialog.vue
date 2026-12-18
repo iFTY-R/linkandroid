@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import {computed, ref} from 'vue'
+import {computed, onUnmounted, ref} from 'vue'
 import {t} from '../../lang'
 import {Dialog} from '../../lib/dialog'
+import {mapError} from '../../lib/error'
 import {DeviceRecord, EnumDeviceStatus} from '../../types/Device'
 import NameInfo from './App/NameInfo.json'
 import DeviceAppIcon from './DeviceAppIcon.vue'
@@ -20,6 +21,17 @@ const device = ref({} as DeviceRecord)
 const appRecords = ref<AppRecord[]>([])
 const searchKeywords = ref('')
 const loading = ref(false)
+let refreshId = 0
+onUnmounted(() => {
+    refreshId++
+})
+
+// 每次打开和刷新都会使上一轮的列表请求及卸载确认失效。
+const isCurrent = (request: number, id: string) =>
+    visible.value &&
+    request === refreshId &&
+    device.value.id === id &&
+    device.value.status === EnumDeviceStatus.CONNECTED
 
 const show = (d: DeviceRecord) => {
     if (d.status !== EnumDeviceStatus.CONNECTED) {
@@ -27,6 +39,7 @@ const show = (d: DeviceRecord) => {
         return
     }
     device.value = d
+    appRecords.value = []
     visible.value = true
     doRefresh().then()
 }
@@ -42,9 +55,17 @@ const filterAppRecords = computed(() => {
 })
 
 const doRefresh = async () => {
+    const request = ++refreshId
+    const id = device.value.id
+    if (!isCurrent(request, id)) {
+        loading.value = false
+        if (visible.value) Dialog.tipError(t('device.notConnected'))
+        return
+    }
     loading.value = true
     try {
-        const records = await window.$mapi.adb.listApps(device.value.id)
+        const records = await window.$mapi.adb.listApps(id)
+        if (!isCurrent(request, id)) return
         appRecords.value = records.map((r) => {
             return {
                 id: r.id,
@@ -52,16 +73,30 @@ const doRefresh = async () => {
             }
         })
         Dialog.tipSuccess(t('common.refresh') + t('common.success'))
+    } catch (error) {
+        if (isCurrent(request, id)) Dialog.tipError(mapError(error))
     } finally {
-        loading.value = false
+        if (request === refreshId) loading.value = false
     }
 }
 
 const doUninstall = async (app: AppRecord) => {
-    await Dialog.confirm(t('common.deleteConfirm'))
-    await window.$mapi.adb.uninstall(device.value.id, app.id)
-    await doRefresh()
-    Dialog.tipSuccess(t('device.uninstallSuccess'))
+    const request = refreshId
+    const id = device.value.id
+    const appId = app.id
+    const canUninstall = () =>
+        isCurrent(request, id) && !loading.value && app.id === appId && filterAppRecords.value.includes(app)
+    if (!canUninstall()) return
+    try {
+        if (!(await Dialog.confirm(t('device.uninstallConfirm', {id, appId})))) return
+        if (!canUninstall()) return
+        await window.$mapi.adb.uninstall(id, appId)
+        if (!isCurrent(request, id)) return
+        Dialog.tipSuccess(t('device.uninstallSuccess'))
+        await doRefresh()
+    } catch (error) {
+        if (isCurrent(request, id)) Dialog.tipError(mapError(error))
+    }
 }
 
 defineExpose({
@@ -102,7 +137,7 @@ defineExpose({
                                 {{ a.id }}
                             </div>
                             <div>
-                                <a-button @click="doUninstall(a)">
+                                <a-button :disabled="loading" @click="doUninstall(a)">
                                     {{ $t('device.uninstall') }}
                                 </a-button>
                             </div>

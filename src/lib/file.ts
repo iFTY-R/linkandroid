@@ -1,19 +1,8 @@
+import {extensionToType} from './fileMime'
 import SparkMD5 from 'spark-md5'
 
 export const FileUtil = {
-    extensionToType(extension: string) {
-        const mime = {
-            mp3: 'audio/mpeg',
-            wav: 'audio/wav',
-            mp4: 'video/mp4',
-            jpg: 'image/jpeg',
-            jpeg: 'image/jpeg',
-            png: 'image/png',
-            gif: 'image/gif',
-            svg: 'image/svg+xml',
-        }
-        return mime[extension] || ''
-    },
+    extensionToType,
     bufferToBlob(buffer: ArrayBuffer, type: string) {
         if (!type.indexOf('/')) {
             type = this.extensionToType(type)

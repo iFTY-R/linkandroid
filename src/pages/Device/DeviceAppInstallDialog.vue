@@ -5,29 +5,26 @@ import {Dialog} from '../../lib/dialog'
 import {DeviceRecord, EnumDeviceStatus} from '../../types/Device'
 
 const visible = ref(false)
-const device = ref({} as DeviceRecord)
 
-const show = (d: DeviceRecord) => {
+const show = async (d: DeviceRecord) => {
     if (d.status !== EnumDeviceStatus.CONNECTED) {
         Dialog.tipError(t('device.notConnected'))
         return
     }
-    device.value = d
-    window.$mapi.file.openFile().then((path) => {
-        if (path) {
-            Dialog.loadingOn(t('device.installing'))
-            window.$mapi.adb
-                .install(device.value.id, path)
-                .then(() => {
-                    Dialog.loadingOff()
-                    Dialog.tipSuccess(t('device.installSuccess'))
-                })
-                .catch((err) => {
-                    Dialog.loadingOff()
-                    Dialog.tipError(t('device.installFailed') + ':' + err)
-                })
+    const deviceId = d.id
+    try {
+        const path = await window.$mapi.file.openFile()
+        if (!path) return
+        const loadingTip = Dialog.loadingOn(t('device.installing'))
+        try {
+            await window.$mapi.adb.install(deviceId, path)
+            Dialog.tipSuccess(t('device.installSuccess'))
+        } finally {
+            loadingTip.close()
         }
-    })
+    } catch (err) {
+        Dialog.tipError(t('device.installFailed') + ':' + err)
+    }
 }
 defineExpose({
     show,

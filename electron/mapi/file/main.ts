@@ -78,7 +78,7 @@ ipcMain.handle(
     },
 )
 
-ipcMain.handle('file:openDirectory', async (_, options): Promise<string | null> => {
+ipcMain.handle('file:openDirectory', async (_, options): Promise<string | string[] | null> => {
     const lastDir = await getLastDir()
     const res = await dialog
         .showOpenDialog({
@@ -94,7 +94,8 @@ ipcMain.handle('file:openDirectory', async (_, options): Promise<string | null> 
     if (picked) {
         rememberDir(picked).then()
     }
-    return picked
+    // 多选上传目录保留完整结果，原有单目录调用仍返回首个路径。
+    return options?.properties?.includes('multiSelections') ? res.filePaths : picked
 })
 
 ipcMain.handle('file:openSave', async (_, options: {defaultPath?: string} = {}): Promise<string | null> => {

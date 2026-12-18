@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import {randomUUID} from 'node:crypto'
 import path from 'node:path'
 import {Log} from '../log'
 import {fullPath, nodePath, ext} from './utils'
@@ -28,11 +29,22 @@ const isDirectory = async (path: string, option?: {isDataPath?: boolean}) => {
     return fs.statSync(fp).isDirectory()
 }
 
-const mkdir = async (path: string, option?: {isDataPath?: boolean}) => {
+const mkdir = async (path: string, option?: {isDataPath?: boolean; exclusive?: boolean}) => {
     option = Object.assign({isDataPath: false}, option)
     let fp = path
     if (option.isDataPath) {
         fp = await fullPath(path)
+    }
+    // 下载目录按父子顺序创建。仅普通目录可以进入同名合并流程。
+    if (option.exclusive) {
+        try {
+            await fs.promises.mkdir(fp)
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+            if (!(await fs.promises.lstat(fp)).isDirectory()) throw new Error('FileConflict')
+            throw new Error('FileAlreadyExists')
+        }
+        return
     }
     if (!fs.existsSync(fp)) {
         fs.mkdirSync(fp, {recursive: true})
@@ -241,7 +253,11 @@ const rename = async (pathOld: string, pathNew: string, option?: {isDataPath?: b
     }
 }
 
-const copy = async (pathOld: string, pathNew: string, option?: {isDataPath?: boolean; overwrite?: boolean}) => {
+const copy = async (
+    pathOld: string,
+    pathNew: string,
+    option?: {isDataPath?: boolean; overwrite?: boolean; atomicReplace?: boolean},
+) => {
     option = Object.assign({isDataPath: false, overwrite: false}, option)
     let fullPathOld = pathOld
     let fullPathNew = pathNew
@@ -251,6 +267,20 @@ const copy = async (pathOld: string, pathNew: string, option?: {isDataPath?: boo
     }
     if (!fs.existsSync(fullPathOld)) {
         throw `Copy.FileNotFound - ${fullPathOld}`
+    }
+    // 录屏另存为时，磁盘写满或文件被占用都应保留原有目标。
+    if (option.overwrite && option.atomicReplace) {
+        const dir = nodePath.dirname(fullPathNew)
+        await fs.promises.mkdir(dir, {recursive: true})
+        const temporary = nodePath.join(dir, `.linkandroid-${randomUUID()}.part`)
+        await fs.promises.copyFile(fullPathOld, temporary, fs.constants.COPYFILE_EXCL)
+        try {
+            await fs.promises.rename(temporary, fullPathNew)
+        } catch (error) {
+            await fs.promises.rm(temporary, {force: true})
+            throw error
+        }
+        return
     }
     if (fs.existsSync(fullPathNew)) {
         if (option.overwrite) {
@@ -283,7 +313,20 @@ const stat = async (
     }
 }
 
+/**
+ * 队列每次只展开一层，保留空目录。链接和特殊文件在各自的任务中报错，
+ * 避免跟随循环链接，也让同目录里的普通文件可以继续上传。
+ */
+async function uploadSource(source: string) {
+    const stat = await fs.promises.lstat(source)
+    if (stat.isFile()) return null
+    if (!stat.isDirectory()) throw new Error('UploadUnsupportedSource')
+    const children = await fs.promises.readdir(source, {withFileTypes: true})
+    return children.map((child) => ({name: child.name, isDirectory: child.isDirectory()}))
+}
+
 export const BasicFileOps = {
+    uploadSource,
     exists,
     isDirectory,
     mkdir,

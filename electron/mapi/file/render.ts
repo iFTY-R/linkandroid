@@ -1,4 +1,5 @@
 import fileIndex from './index'
+import {backup} from './backup'
 import {ipcRenderer, webUtils} from 'electron'
 
 const openFile = async (options: {} = {}) => {
@@ -20,6 +21,7 @@ const pathForFile = (file: File) => {
 
 export default {
     ...fileIndex,
+    backup,
     openFile,
     openDirectory,
     openSave,
