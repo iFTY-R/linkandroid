@@ -1,6 +1,16 @@
 // 快捷键键位工具：主进程与渲染进程共用，只包含纯函数
 export const SHORTCUT_CONFIG_KEY = 'Device.shortcuts'
 
+/** 保存本次启动实际使用的修饰键。多次指定时以最后一项为准。 */
+export function shortcutModifier(args: string[]) {
+    let modifier: string | undefined
+    args.forEach((arg, index) => {
+        if (arg === '--shortcut-mod') modifier = args[index + 1]
+        if (arg.startsWith('--shortcut-mod=')) modifier = arg.slice('--shortcut-mod='.length)
+    })
+    return modifier
+}
+
 export const SHORTCUT_MODIFIERS = ['Ctrl', 'Alt', 'Shift', 'Super']
 
 const CODE_TO_KEY: Record<string, string> = {
@@ -34,6 +44,8 @@ const CODE_TO_KEY: Record<string, string> = {
 }
 
 const SUPPORTED_KEYS = [
+    'MouseLeft',
+    'MouseRight',
     'Space',
     'Enter',
     'Tab',
@@ -90,14 +102,11 @@ export const isSupportedKey = (key: string): boolean => {
 }
 
 export const parseKeys = (keys: string): {mods: string[]; key: string} | null => {
-    if (!keys) {
-        return null
-    }
-    const parts = keys.split('+').filter((item) => item)
-    if (parts.length < 2) {
-        return null
-    }
+    if (typeof keys !== 'string' || !keys) return null
+    const parts = keys.split('+')
     const key = parts.pop() as string
+    // 鼠标左右键单独绑定，避免把键盘修饰键误录到鼠标动作中。
+    if (!isSupportedKey(key) || (key.startsWith('Mouse') && parts.length)) return null
     const mods: string[] = []
     for (const part of parts) {
         if (!SHORTCUT_MODIFIERS.includes(part)) {
@@ -107,16 +116,16 @@ export const parseKeys = (keys: string): {mods: string[]; key: string} | null =>
             mods.push(part)
         }
     }
-    if (!mods.length) {
-        return null
-    }
     return {mods, key}
 }
 
-// 必须带修饰键，且主键受支持，否则会吞掉手机的正常输入
-export const isValidKeys = (keys: string): boolean => {
+export const isValidKeys = (keys: string): boolean => !!parseKeys(keys)
+
+/** 修饰键顺序不同仍代表同一次按键。旧配置仅在匹配时归一化。 */
+export const canonicalKeys = (keys: string): string => {
     const parsed = parseKeys(keys)
-    return !!parsed && isSupportedKey(parsed.key)
+    if (!parsed) return ''
+    return [...SHORTCUT_MODIFIERS.filter((mod) => parsed.mods.includes(mod)), parsed.key].join('+')
 }
 
 // 从键盘事件生成 "Alt+1" 形式的键位串
@@ -127,7 +136,7 @@ export const keysFromEvent = (event: KeyboardEvent): string | null => {
     if (event.shiftKey) mods.push('Shift')
     if (event.metaKey) mods.push('Super')
     const key = codeToKeyName(event.code)
-    if (!key || !mods.length) {
+    if (!key) {
         return null
     }
     return [...mods, key].join('+')

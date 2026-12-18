@@ -14,6 +14,10 @@ export const save = async (data: Record<string, any>): Promise<any> => {
     return ipcRenderer.invoke('project:save', data)
 }
 
+export const moveDeviceTargets = async (oldId: string, newId: string): Promise<void> => {
+    return ipcRenderer.invoke('project:moveDeviceTargets', oldId, newId)
+}
+
 export const remove = async (id: number): Promise<void> => {
     return ipcRenderer.invoke('project:remove', id)
 }
@@ -89,6 +93,7 @@ export const setDependencies = async (id: number, dependencies: string[]): Promi
 
 export default {
     save,
+    moveDeviceTargets,
     remove,
     copy,
     pathInfo,

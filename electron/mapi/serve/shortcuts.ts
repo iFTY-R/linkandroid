@@ -1,35 +1,16 @@
-import {randomBytes} from 'node:crypto'
+import {createHash, randomBytes, randomInt} from 'node:crypto'
 import {resolveAdbBin} from '../../lib/env'
-import {isValidKeys, SHORTCUT_CONFIG_KEY} from '../../lib/shortcutKeys'
+import {canonicalKeys, SHORTCUT_CONFIG_KEY} from '../../lib/shortcutKeys'
+import {pickForDevice, supportsShortcutMessage, type ShortcutItem, type ShortcutLayers} from '../../lib/shortcutProfiles'
+import {readProfiles} from './profiles'
 import {Apps} from '../app'
 import {ConfigMain} from '../config/main'
 import {Log} from '../log/main'
 
-export type ShortcutActionType = 'tap' | 'longPress' | 'multiTap' | 'swipe' | 'panel' | 'text' | 'app'
-
-export type ShortcutAction = {
-    type: ShortcutActionType
-    x?: number // 0~1，相对屏幕宽度的比例
-    y?: number // 0~1，相对屏幕高度的比例
-    x2?: number // 滑动终点
-    y2?: number
-    duration?: number // 长按 / 滑动时长（毫秒）
-    times?: number // 连点次数
-    interval?: number // 连点间隔（毫秒）
-    buttonId?: string // 面板按钮 id
-    text?: string
-    package?: string
-}
-
-export type ShortcutItem = {
-    id: string
-    keys: string
-    action: ShortcutAction
-    enabled?: boolean
-    deviceId?: string // 空 = 对所有设备生效
-}
+export type {ShortcutActionType, ShortcutAction, ShortcutItem} from '../../lib/shortcutProfiles'
 
 export type ShortcutRunner = {
+    bindings?: Map<string, ShortcutItem>
     send: (deviceId: string, message: object) => void
     panel: (deviceId: string, buttonId: string) => void
 }
@@ -38,41 +19,61 @@ export {SHORTCUT_CONFIG_KEY}
 
 const genId = () => randomBytes(4).toString('hex')
 
-export const loadItems = async (): Promise<ShortcutItem[]> => {
+const loadLayers = async (): Promise<ShortcutLayers> => {
     const items = await ConfigMain.get(SHORTCUT_CONFIG_KEY, [])
-    if (!Array.isArray(items)) {
-        return []
+    const ordinary: ShortcutItem[] = Array.isArray(items) ? items : []
+    // 方案损坏时普通键仍可用。编辑页直接读取原文件并报告错误，避免以空文件覆盖。
+    try {
+        const state = readProfiles()
+        const active = new Set(state.active.map((entry) => entry.profileId))
+        const ids = new Set(ordinary.map((item) => item?.id))
+        const overlay: ShortcutItem[] = []
+        for (const profile of state.profiles) {
+            if (!active.has(profile.id)) continue
+            for (const item of profile.items) {
+                // 保持旧协议的 8 位 ID。编辑动作或切换方案后，旧窗口送来的 ID 无法命中新动作。
+                const seed = JSON.stringify([profile.id, item])
+                let attempt = 0
+                let id: string
+                do {
+                    id = createHash('sha256')
+                        .update(seed + attempt++)
+                        .digest('hex')
+                        .slice(0, 8)
+                } while (ids.has(id))
+                ids.add(id)
+                overlay.push({...item, id, keys: canonicalKeys(item.keys)})
+            }
+        }
+        return {ordinary, mapping: overlay}
+    } catch (error) {
+        Log.error('ShortcutProfiles.load', String(error))
+        return {ordinary, mapping: []}
     }
-    return items
 }
 
-// 单机配置优先于全局配置：同一个组合键被设备单独覆盖时，只下发设备自己的那条
-const pickForDevice = (items: ShortcutItem[], deviceId: string): ShortcutItem[] => {
-    const usable = items.filter((item) => {
-        return item.enabled !== false && isValidKeys(item.keys) && (!item.deviceId || item.deviceId === deviceId)
-    })
-    usable.sort((a, b) => {
-        return (a.deviceId ? 0 : 1) - (b.deviceId ? 0 : 1)
-    })
-    const picked = new Map<string, ShortcutItem>()
-    for (const item of usable) {
-        if (!picked.has(item.keys)) {
-            picked.set(item.keys, item)
-        }
-    }
-    return [...picked.values()]
+export const loadItems = async (): Promise<ShortcutItem[]> => {
+    const {mapping, ordinary} = await loadLayers()
+    return [...mapping, ...ordinary]
 }
 
 export const buildMessage = (items: ShortcutItem[], deviceId: string) => {
     return {
         type: 'shortcuts',
         data: {
-            items: pickForDevice(items, deviceId).map((item) => ({id: item.id, keys: item.keys})),
+            items: pickForDevice(items, deviceId)
+                .filter(supportsShortcutMessage)
+                .map((item) => ({id: item.id, keys: canonicalKeys(item.keys)})),
         },
     }
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+// 现有镜像协议的定时动作共用触点 0。每个窗口单独持有一条轨迹，切方案时补发最后一次抬起。
+const touches = new WeakMap<ShortcutRunner, () => void>()
+
+export function releaseShortcut(runner: ShortcutRunner) {
+    touches.get(runner)?.()
+}
 
 const sendTouch = (
     runner: ShortcutRunner,
@@ -116,11 +117,10 @@ export const handleShortcut = async (
     size: {width: number; height: number},
     runner: ShortcutRunner,
 ) => {
-    const items = await loadItems()
-    const item = items.find((one) => {
-        return one.id === shortcutId && (!one.deviceId || one.deviceId === deviceId)
-    })
-    if (!item || item.enabled === false) {
+    const item = runner.bindings
+        ? runner.bindings.get(shortcutId)
+        : pickForDevice(await loadItems(), deviceId).find((one) => one.id === shortcutId)
+    if (!item) {
         Log.info(`Shortcut ${shortcutId} not found or disabled`)
         return
     }
@@ -155,61 +155,79 @@ export const handleShortcut = async (
         return
     }
 
-    if (width <= 0 || height <= 0) {
+    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) {
         Log.info(`Shortcut ${shortcutId} skipped: unknown device size`)
         return
     }
 
-    const x = action.x ?? 0.5
-    const y = action.y ?? 0.5
-
-    if (action.type === 'tap') {
-        sendTouch(runner, deviceId, 'down', x, y, width, height)
-        await sleep(60)
-        sendTouch(runner, deviceId, 'up', x, y, width, height)
-        return
+    let x = action.x ?? 0.5
+    let y = action.y ?? 0.5
+    // 在帧像素空间内只采样一次，正常抬起和被抢占时均复用按下坐标。
+    const radius = action.jitter ?? 0
+    if (action.type === 'tap' && Number.isInteger(radius) && radius > 0 && radius <= 20) {
+        const dx = randomInt(-radius, radius + 1)
+        const limitY = Math.floor(Math.sqrt(radius * radius - dx * dx))
+        const dy = randomInt(-limitY, limitY + 1)
+        x = (Math.min(width - 1, Math.round(x * width)) + dx) / width
+        y = (Math.min(height - 1, Math.round(y * height)) + dy) / height
     }
 
-    if (action.type === 'longPress') {
-        const duration = Math.max(200, action.duration || 800)
-        sendTouch(runner, deviceId, 'down', x, y, width, height)
-        await sleep(duration)
-        sendTouch(runner, deviceId, 'up', x, y, width, height)
-        return
+    releaseShortcut(runner)
+    let point: {x: number; y: number} | undefined
+    let wake: (() => void) | undefined
+    const release = () => {
+        if (touches.get(runner) !== release) return
+        touches.delete(runner)
+        wake?.()
+        if (point) sendTouch(runner, deviceId, 'up', point.x, point.y, width, height)
     }
-
-    if (action.type === 'multiTap') {
-        const times = Math.max(1, Math.min(20, action.times || 2))
-        const interval = Math.max(40, action.interval || 120)
-        for (let i = 0; i < times; i++) {
-            sendTouch(runner, deviceId, 'down', x, y, width, height)
-            await sleep(50)
-            sendTouch(runner, deviceId, 'up', x, y, width, height)
-            if (i < times - 1) {
-                await sleep(interval)
+    touches.set(runner, release)
+    const wait = async (ms: number) => {
+        await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, ms)
+            wake = () => {
+                clearTimeout(timer)
+                resolve()
             }
-        }
-        return
+        })
+        return touches.get(runner) === release
     }
-
-    if (action.type === 'swipe') {
-        const x2 = action.x2 ?? 0.5
-        const y2 = action.y2 ?? 0.2
-        const duration = Math.max(80, Math.min(5000, action.duration || 300))
-        const steps = 12
-        sendTouch(runner, deviceId, 'down', x, y, width, height)
-        for (let i = 1; i <= steps; i++) {
-            const ratio = i / steps
-            await sleep(duration / steps)
-            sendTouch(runner, deviceId, 'move', x + (x2 - x) * ratio, y + (y2 - y) * ratio, width, height)
+    try {
+        if (action.type === 'swipe') {
+            const x2 = action.x2 ?? 0.5
+            const y2 = action.y2 ?? 0.2
+            const duration = Math.max(80, Math.min(5000, action.duration || 300))
+            point = {x, y}
+            sendTouch(runner, deviceId, 'down', x, y, width, height)
+            for (let step = 1; step <= 12; step++) {
+                if (!(await wait(duration / 12))) return
+                point = {x: x + (x2 - x) * (step / 12), y: y + (y2 - y) * (step / 12)}
+                sendTouch(runner, deviceId, 'move', point.x, point.y, width, height)
+            }
+            return
         }
-        sendTouch(runner, deviceId, 'up', x2, y2, width, height)
+        if (!['tap', 'longPress', 'multiTap'].includes(action.type)) return
+        const multiple = action.type === 'multiTap'
+        const times = multiple ? Math.max(1, Math.min(20, action.times || 2)) : 1
+        const duration = action.type === 'longPress' ? Math.max(200, action.duration || 800) : multiple ? 50 : 60
+        for (let i = 0; i < times; i++) {
+            if (i && !(await wait(Math.max(40, action.interval || 120)))) return
+            point = {x, y}
+            sendTouch(runner, deviceId, 'down', x, y, width, height)
+            if (!(await wait(duration))) return
+            point = undefined
+            sendTouch(runner, deviceId, 'up', x, y, width, height)
+        }
+    } finally {
+        release()
     }
 }
 
 export default {
+    loadLayers,
     loadItems,
     buildMessage,
     handleShortcut,
+    releaseShortcut,
     SHORTCUT_CONFIG_KEY,
 }

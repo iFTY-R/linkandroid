@@ -19,6 +19,7 @@ import {Log} from '../log/main'
 import DBMain from '../db/main'
 import {OpenCodeAgent} from '../opencode-agent/main'
 import Misc from '../misc/index'
+import {commitWithProfiles} from '../serve/profiles'
 
 export type ProjectManifest = {
     uuid: string
@@ -805,9 +806,78 @@ const setDependencies = async (id: number, dependencies: string[]): Promise<stri
     return list
 }
 
+/** 在同一目录完成替换，写入失败时原文件仍可读取。 */
+const replaceManifest = (file: string, content: string) => {
+    const temp = `${file}.${crypto.randomUUID()}.tmp`
+    try {
+        fs.writeFileSync(temp, content)
+        fs.renameSync(temp, file)
+    } catch (error) {
+        fs.rmSync(temp, {force: true})
+        throw error
+    }
+}
+
+/** 同一无线设备改端口时只迁移显式绑定。拒绝目标地址冲突，保证反向迁移不会挪走其他设备的任务。 */
+const moveDeviceTargets = async (oldId: string, newId: string): Promise<void> => {
+    if (oldId === newId) return
+    if (![oldId, newId].every((id) => typeof id === 'string' && id.length && !/[,\s]/.test(id))) {
+        throw new Error('InvalidDeviceAddress')
+    }
+    const move = (ids: string[]) => {
+        if (ids.some((id) => id.trim() === newId)) throw new Error('DeviceAddressConflict')
+        return ids.map((id) => (id.trim() === oldId ? id.replace(oldId, newId) : id))
+    }
+    const updates: Array<{id: number; targets: string}> = []
+    const manifests: Array<{file: string; before: string; after: string}> = []
+    let written = 0
+    await DBMain.execute('BEGIN IMMEDIATE')
+    try {
+        const rows = await DBMain.select('SELECT id, uuid, device_ids FROM task WHERE run_on_all_devices = 0')
+        for (const row of rows) {
+            const current = row.device_ids || ''
+            const targets = move(current.split(',')).join(',')
+            if (targets !== current) updates.push({id: row.id, targets})
+
+            // 旧任务可能还没有项目目录。已有清单独立检查，保留自定义入口、依赖和扩展字段。
+            if (!row.uuid) continue
+            assertUuid(row.uuid)
+            const file = manifestPath(row.uuid)
+            if (!fs.existsSync(file)) continue
+            const before = fs.readFileSync(file, 'utf8')
+            const manifest: ProjectManifest = JSON.parse(before)
+            if (!Array.isArray(manifest.deviceIds)) continue
+            const deviceIds = move(manifest.deviceIds)
+            if (deviceIds.some((id, i) => id !== manifest.deviceIds[i])) {
+                manifests.push({file, before, after: JSON.stringify({...manifest, deviceIds}, null, 4)})
+            }
+        }
+        for (const {id, targets} of updates) {
+            await DBMain.update('UPDATE task SET device_ids = ? WHERE id = ?', [targets, id])
+        }
+        for (const {file, after} of manifests) {
+            replaceManifest(file, after)
+            written++
+        }
+        await commitWithProfiles(oldId, newId, () => DBMain.execute('COMMIT'))
+    } catch (error) {
+        // SQLite 回滚不包含项目文件，按写入前的内容逐个恢复已替换的清单。
+        for (const {file, before} of manifests.slice(0, written)) {
+            try {
+                replaceManifest(file, before)
+            } catch (restoreError) {
+                Log.error('Project.RestoreDeviceTargetsFailed', {file, message: String(restoreError)})
+            }
+        }
+        await DBMain.execute('ROLLBACK')
+        throw error
+    }
+}
+
 // ── IPC ──
 
 ipcMain.handle('project:save', async (_, data: ProjectSaveData) => save(data))
+ipcMain.handle('project:moveDeviceTargets', async (_, oldId: string, newId: string) => moveDeviceTargets(oldId, newId))
 ipcMain.handle('project:remove', async (_, id: number) => remove(id))
 ipcMain.handle('project:copy', async (_, id: number) => copy(id))
 ipcMain.handle('project:path', async (_, id: number) => localPathInfo(id))
@@ -838,6 +908,7 @@ ipcMain.handle('project:setDependencies', async (_, id: number, dependencies: st
 
 export const Project = {
     ensureMigrated,
+    moveDeviceTargets,
     save,
     remove,
     copy,

@@ -3,6 +3,9 @@ import {ipcMain} from 'electron'
 import {WebSocket, WebSocketServer} from 'ws'
 import {t} from '../../config/lang'
 import {Apps} from '../app'
+import type {MirrorControls, ProfileChange, ProfileResult, ShortcutLayers} from '../../lib/shortcutProfiles'
+import {sessionShortcuts, supportsShortcutMessage} from '../../lib/shortcutProfiles'
+import {changeProfiles, readProfiles} from './profiles'
 import {Log} from '../log/main'
 import shortcuts from './shortcuts'
 import type {ShortcutRunner} from './shortcuts'
@@ -20,15 +23,27 @@ const clients: Map<string, Set<WebSocket>> = new Map()
 const deviceStates: Map<string, any> = new Map()
 // 每个设备的随动状态
 const deviceFollowMode: Map<string, boolean> = new Map()
-// 每个设备的置顶状态
-const deviceTopMode: Map<string, boolean> = new Map()
+// 置顶只影响触发操作的窗口。随动和手机屏幕状态由同一设备的窗口共享。
+const windowTopMode = new WeakMap<WebSocket, boolean>()
+// 扩展协议支持重新下发按钮列表。按窗口收起，保留一个恢复按钮。
+const compactPanels = new WeakSet<WebSocket>()
+// 同一台设备可同时投屏多个应用，操作来源以连接握手为准。
+const mirrorIds = new WeakMap<WebSocket, string>()
+// 焦点通知可能先于 WebSocket 握手到达。每次启动的 mirrorId 唯一，按设备再次校验归属。
+const blurredMirrors = new Map<string, string>()
 // 每个设备的屏幕开关状态（true=亮屏，false=息屏）
 const deviceScreenOn: Map<string, boolean> = new Map()
 
 // 生成面板配置（根据设备随动状态和置顶状态动态生成）
-const getPanelConfig = (deviceId: string) => {
+const getPanelConfig = (deviceId: string, ws: WebSocket) => {
+    if (compactPanels.has(ws)) {
+        return {
+            type: 'panel',
+            data: {buttons: [{id: 'panel_expand', icon: 'v-plus', title: t('panel.expand')}]},
+        }
+    }
     const isFollowMode = deviceFollowMode.get(deviceId) || false
-    const isTopMode = deviceTopMode.get(deviceId) || false
+    const isTopMode = windowTopMode.get(ws) || false
     const isScreenOn = deviceScreenOn.get(deviceId)
     // 默认 true（亮屏），除非显式设为 false
     const screenState = isScreenOn !== undefined ? isScreenOn : true
@@ -50,6 +65,7 @@ const getPanelConfig = (deviceId: string) => {
                 },
                 {id: 'follow', icon: isFollowMode ? 'follow_active' : 'follow', title: t('panel.follow')},
                 {id: 'toggle_top', icon: isTopMode ? 'top_active' : 'top', title: t('panel.toggleTop')},
+                {id: 'panel_collapse', icon: 'v-minus', title: t('panel.collapse')},
                 {id: 'close', icon: 'quit', title: t('panel.close')},
             ],
         },
@@ -126,7 +142,14 @@ const verifyClient = (info: any, callback: (result: boolean, code?: number, mess
     callback(true)
 }
 
-const start = async (): Promise<number> => {
+let starting: Promise<number> | undefined
+// 诊断重试与启动可并发。只有系统确认监听后才把端口交给投屏进程。
+const start = (): Promise<number> => {
+    if (!starting) starting = startServer().finally(() => { starting = undefined })
+    return starting
+}
+
+const startServer = async (): Promise<number> => {
     if (wss) {
         Log.info('WebSocket server already running on port ' + wsPort)
         return wsPort
@@ -154,6 +177,7 @@ const start = async (): Promise<number> => {
             // 存储客户端信息到ws对象上，用于随动功能
             ;(ws as any)._clientType = clientType
             ;(ws as any)._deviceId = deviceId
+            if (clientType === 'DeviceMirror') mirrorIds.set(ws, url.searchParams.get('mirrorId') || '')
 
             Log.info(`WebSocket client connected: type=${clientType}, deviceId=${deviceId}`)
 
@@ -161,9 +185,6 @@ const start = async (): Promise<number> => {
                 clients.set(clientType, new Set())
             }
             clients.get(clientType)!.add(ws)
-
-            if (clientType === 'DeviceMirror') {
-            }
 
             if (clientType === 'Render') {
                 deviceStates.forEach((state, deviceId) => {
@@ -210,20 +231,12 @@ const start = async (): Promise<number> => {
                                 data: data.data,
                             })
                         } else if (data.type === 'ready') {
-                            ws.send(JSON.stringify(getPanelConfig(deviceId)))
+                            ws.send(JSON.stringify(getPanelConfig(deviceId, ws)))
                             Log.info(`Sent panel config to DeviceMirror: deviceId=${deviceId}`)
                             // 投屏窗口就绪后下发当前设备的自定义快捷键
-                            shortcuts
-                                .loadItems()
-                                .then((items) => {
-                                    if (ws.readyState === WebSocket.OPEN) {
-                                        ws.send(JSON.stringify(shortcuts.buildMessage(items, deviceId)))
-                                        Log.info(`Sent shortcuts to DeviceMirror: deviceId=${deviceId}`)
-                                    }
-                                })
-                                .catch((error) => {
-                                    Log.error(`Failed to send shortcuts: ${error.message}`)
-                                })
+                            sendShortcuts(deviceId, ws).catch((error) => {
+                                Log.error(`Failed to send shortcuts: ${error.message}`)
+                            })
                             // 查询设备实际屏幕状态，确保图标与真实状态一致
                             ws.send(
                                 JSON.stringify({
@@ -238,7 +251,7 @@ const start = async (): Promise<number> => {
                             if (isOn !== undefined) {
                                 deviceScreenOn.set(deviceId, isOn)
                                 Log.info(`Screen state updated for ${deviceId}: ${isOn ? 'on' : 'off'}`)
-                                ws.send(JSON.stringify(getPanelConfig(deviceId)))
+                                refreshPanels(deviceId)
                             }
                         } else if (data.type === 'panel_button_click') {
                             const buttonId = data.data?.id
@@ -246,9 +259,11 @@ const start = async (): Promise<number> => {
                                 handlePanelButton(deviceId, buttonId, ws)
                             }
                         } else if (data.type === 'shortcut') {
+                            if (blurredMirrors.get(mirrorIds.get(ws) || '') === deviceId) return
                             // 投屏窗口内命中用户配置的快捷键
                             const shortcutId = data.data?.id
-                            if (shortcutId) {
+                            const runner = shortcutRunners.get(ws)
+                            if (shortcutId && runner) {
                                 shortcuts
                                     .handleShortcut(
                                         deviceId,
@@ -257,7 +272,7 @@ const start = async (): Promise<number> => {
                                             width: Number(data.data?.width) || 0,
                                             height: Number(data.data?.height) || 0,
                                         },
-                                        shortcutRunner,
+                                        runner,
                                     )
                                     .catch((error) => {
                                         Log.error(`Shortcut ${shortcutId} failed: ${error.message}`)
@@ -279,6 +294,7 @@ const start = async (): Promise<number> => {
 
             ws.on('close', () => {
                 clients.get(clientType)?.delete(ws)
+                clearShortcuts(ws)
                 Log.info(`WebSocket client disconnected: type=${clientType}, id=${deviceId}`)
                 if (clientType === 'DeviceManage') {
                     deviceStates.delete(deviceId)
@@ -287,10 +303,9 @@ const start = async (): Promise<number> => {
                         id: deviceId,
                     })
                 }
-                // 清理设备的随动状态、置顶状态和屏幕开关状态
-                if (clientType === 'DeviceMirror' && deviceId) {
+                // 主屏与应用窗口可以独立关闭，最后一个窗口退出后再移除共享状态。
+                if (clientType === 'DeviceMirror' && deviceId && !deviceMirrors(deviceId).length) {
                     deviceFollowMode.delete(deviceId)
-                    deviceTopMode.delete(deviceId)
                     deviceScreenOn.delete(deviceId)
                 }
             })
@@ -304,9 +319,19 @@ const start = async (): Promise<number> => {
             Log.error('WebSocket server error: ' + error.message)
         })
 
+        const server = wss
+        await new Promise<void>((resolve, reject) => {
+            server.once('error', reject)
+            server.once('listening', () => {
+                server.off('error', reject)
+                resolve()
+            })
+        })
         Log.info(`WebSocket server started on port ${wsPort}`)
         return wsPort
     } catch (error) {
+        wss = null
+        wsToken = ''
         Log.error('Failed to start WebSocket server: ' + error.message)
         throw error
     }
@@ -324,17 +349,42 @@ const broadcast = (clientType: string, message: object) => {
     }
 }
 
+const isOpenMirror = (ws: WebSocket) => ws.readyState === WebSocket.OPEN && clients.get('DeviceMirror')?.has(ws)
+
+const deviceMirrors = (deviceId: string) =>
+    Array.from(clients.get('DeviceMirror') || []).filter(
+        (ws) => (ws as any)._deviceId === deviceId && ws.readyState === WebSocket.OPEN,
+    )
+
+const refreshPanels = (deviceId: string) => {
+    for (const ws of deviceMirrors(deviceId)) {
+        ws.send(JSON.stringify(getPanelConfig(deviceId, ws)))
+    }
+}
+
+/** 按绝对状态设置显示屏，跟随设备即使原有状态不同也无需按电源键。 */
+const setScreenPower = (ws: WebSocket, deviceId: string, on: boolean) => {
+    ws.send(JSON.stringify({type: 'screen_power', id: genId(), data: {action: on ? 'on' : 'off'}}))
+    deviceScreenOn.set(deviceId, on)
+    refreshPanels(deviceId)
+}
+
 // 处理面板按钮动作：投屏窗口点击与快捷键触发共用同一套逻辑
 const handlePanelButton = (deviceId: string, buttonId: string, ws: WebSocket) => {
-    if (buttonId === 'follow') {
+    if (!isOpenMirror(ws)) return
+    if (buttonId === 'panel_collapse' || buttonId === 'panel_expand') {
+        if (buttonId === 'panel_collapse') compactPanels.add(ws)
+        else compactPanels.delete(ws)
+        ws.send(JSON.stringify(getPanelConfig(deviceId, ws)))
+    } else if (buttonId === 'follow') {
         const currentState = deviceFollowMode.get(deviceId) || false
         deviceFollowMode.set(deviceId, !currentState)
         Log.info(`FollowMode toggled for ${deviceId}: ${!currentState}`)
-        ws.send(JSON.stringify(getPanelConfig(deviceId)))
+        refreshPanels(deviceId)
     } else if (buttonId === 'toggle_top') {
-        const currentState = deviceTopMode.get(deviceId) || false
+        const currentState = windowTopMode.get(ws) || false
         const newState = !currentState
-        deviceTopMode.set(deviceId, newState)
+        windowTopMode.set(ws, newState)
         Log.info(`TopMode toggled for ${deviceId}: ${newState}`)
         ws.send(
             JSON.stringify({
@@ -344,24 +394,21 @@ const handlePanelButton = (deviceId: string, buttonId: string, ws: WebSocket) =>
                 },
             }),
         )
-        ws.send(JSON.stringify(getPanelConfig(deviceId)))
+        ws.send(JSON.stringify(getPanelConfig(deviceId, ws)))
     } else if (buttonId === 'screen_power') {
         const currentState = deviceScreenOn.get(deviceId)
         const newState = currentState !== undefined ? !currentState : false
-        deviceScreenOn.set(deviceId, newState)
+        setScreenPower(ws, deviceId, newState)
         Log.info(`Screen power toggled for ${deviceId}: ${newState ? 'on' : 'off'}`)
-        // 通过 scrcpy 控制协议设置屏幕电源（不触发锁屏）
-        ws.send(
-            JSON.stringify({
-                type: 'screen_power',
-                id: genId(),
-                data: {action: newState ? 'on' : 'off'},
-            }),
-        )
-        ws.send(JSON.stringify(getPanelConfig(deviceId)))
-        const isFollowMode = deviceFollowMode.get(deviceId) || false
-        if (isFollowMode) {
-            handlePanelButtonFollowMode(deviceId, buttonId)
+        if (deviceFollowMode.get(deviceId)) {
+            for (const target of followTargets(deviceId)) {
+                try {
+                    setScreenPower(target.ws, target.deviceId, newState)
+                } catch (error) {
+                    const detail = error instanceof Error ? error.message : String(error)
+                    Log.error(`FollowMode: Failed to set screen power for ${target.deviceId}: ${detail}`)
+                }
+            }
         }
     } else if (buttonId === 'rotate') {
         Log.info(`Rotate device requested for ${deviceId}`)
@@ -377,59 +424,104 @@ const handlePanelButton = (deviceId: string, buttonId: string, ws: WebSocket) =>
             broadcastRotateToOtherDevices(deviceId)
         }
     } else if (buttonId === 'close') {
+        endShortcuts(ws)
         ws.send(
             JSON.stringify({
                 type: 'quit',
             }),
         )
     } else {
-        broadcast('Render', {
-            type: 'DevicePanelButtonClick',
-            deviceId,
-            data: {id: buttonId},
-        })
-        const isFollowMode = deviceFollowMode.get(deviceId) || false
-        if (isFollowMode && isPanelButtonFollowable(buttonId)) {
-            handlePanelButtonFollowMode(deviceId, buttonId)
-        }
+        // 渲染端会实际执行一次 ADB 按键，多窗口同时接收会重复执行。
+        const renderer = Array.from(clients.get('Render') || []).find((client) => client.readyState === WebSocket.OPEN)
+        if (!renderer) return
+        const data = {id: buttonId, mirrorId: mirrorIds.get(ws)}
+        renderer.send(JSON.stringify({type: 'DevicePanelButtonClick', deviceId, data}))
+        handlePanelButtonFollowMode(deviceId, buttonId)
     }
 }
 
-// 向指定设备的投屏连接发送消息
-const sendToDeviceMirror = (deviceId: string, message: object) => {
-    const clientSet = clients.get('DeviceMirror')
-    if (!clientSet) {
-        return
+// 每个窗口只执行最后一次下发的动作快照。切换前先抬起旧触点，再使旧定时回调失效。
+const shortcutRunners = new WeakMap<WebSocket, ShortcutRunner>()
+const shortcutRequests = new WeakMap<WebSocket, symbol>()
+const quitting = new WeakSet<WebSocket>()
+// WebSocket 重连时会更换实例，按会话保存已成功下发的开关，进程退出时清理。
+const mirrorControls = new Map<string, MirrorControls>()
+const sessionKey = (deviceId: string, mirrorId: string) => JSON.stringify([deviceId, mirrorId])
+
+function endShortcuts(ws: WebSocket) {
+    quitting.add(ws)
+    clearShortcuts(ws)
+}
+
+const releaseTouches = (ws: WebSocket) => {
+    const previous = shortcutRunners.get(ws)
+    if (!previous) return
+    try {
+        shortcuts.releaseShortcut(previous)
+    } catch (error) {
+        Log.error('Shortcut.release', String(error))
     }
-    const messageStr = JSON.stringify(message)
-    clientSet.forEach((client) => {
-        if ((client as any)._deviceId === deviceId && client.readyState === WebSocket.OPEN) {
-            client.send(messageStr)
-        }
-    })
 }
 
-const shortcutRunner: ShortcutRunner = {
-    send: (deviceId, message) => sendToDeviceMirror(deviceId, message),
-    panel: (deviceId, buttonId) => {
-        clients.get('DeviceMirror')?.forEach((client) => {
-            if ((client as any)._deviceId === deviceId && client.readyState === WebSocket.OPEN) {
-                handlePanelButton(deviceId, buttonId, client)
-            }
-        })
-    },
+const clearShortcuts = (ws: WebSocket) => {
+    shortcutRequests.delete(ws)
+    releaseTouches(ws)
+    shortcutRunners.delete(ws)
 }
 
-// 配置变化后把最新快捷键同步给已连接的投屏窗口（按设备分别下发全局 + 单机配置）
-const sendShortcuts = async () => {
-    const items = await shortcuts.loadItems()
-    clients.get('DeviceMirror')?.forEach((client) => {
-        if (client.readyState !== WebSocket.OPEN) {
-            return
+async function deliverShortcuts(ws: WebSocket, layers: ShortcutLayers, request: symbol, controls?: MirrorControls) {
+    if (!isOpenMirror(ws)) throw new Error('MirrorDisconnected')
+    if (shortcutRequests.get(ws) !== request) return false
+    const deviceId = (ws as any)._deviceId
+    const key = sessionKey(deviceId, mirrorIds.get(ws) || '')
+    // 先合并覆盖关系，再选择扩展协议能表达的绑定，避免被覆盖的旧键重复触发。
+    const picked = sessionShortcuts(layers, deviceId, controls || mirrorControls.get(key)).filter(supportsShortcutMessage)
+    const runner: ShortcutRunner = {
+        bindings: new Map(picked.map((item) => [item.id, item])),
+        send: (_deviceId, message) => {
+            if (isOpenMirror(ws) && shortcutRunners.get(ws) === runner) ws.send(JSON.stringify(message))
+        },
+        panel: (id, buttonId) => handlePanelButton(id, buttonId, ws),
+    }
+    await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('ShortcutSendTimeout')), 5000)
+        try {
+            ws.send(JSON.stringify(shortcuts.buildMessage(picked, deviceId)), (error) => {
+                clearTimeout(timer)
+                if (error) reject(error)
+                else resolve()
+            })
+        } catch (error) {
+            clearTimeout(timer)
+            reject(error)
         }
-        const deviceId = (client as any)._deviceId || ''
-        client.send(JSON.stringify(shortcuts.buildMessage(items, deviceId)))
     })
+    if (!isOpenMirror(ws)) throw new Error('MirrorDisconnected')
+    if (shortcutRequests.get(ws) !== request) return false
+    shortcutRunners.set(ws, runner)
+    if (controls) mirrorControls.set(key, controls)
+    return true
+}
+
+async function sendShortcuts(target?: string, only?: WebSocket) {
+    const candidates = only ? [only] : Array.from(clients.get('DeviceMirror') || [])
+    const windows = candidates.filter(
+        (ws) => !quitting.has(ws) && isOpenMirror(ws) && (!target || (ws as any)._deviceId === target),
+    )
+    if (!windows.length) return false
+    // 配置读取和发送回调都可能乱序。一次全量刷新只让被后续请求覆盖的窗口退出。
+    const request = Symbol()
+    for (const ws of windows) {
+        clearShortcuts(ws)
+        shortcutRequests.set(ws, request)
+    }
+    const layers = await shortcuts.loadLayers()
+    const results = await Promise.allSettled(windows.map((ws) => deliverShortcuts(ws, layers, request)))
+    const failed = results.find((result) => result.status === 'rejected')
+    if (failed) throw failed.reason
+    if (target && results.some((result) => result.status === 'fulfilled' && !result.value))
+        throw new Error('ShortcutSendSuperseded')
+    return true
 }
 
 // 向指定设备的 DeviceManage 客户端发送消息
@@ -461,25 +553,17 @@ const isDeviceEvent = (eventType: string): boolean => {
     return deviceEventTypes.includes(eventType)
 }
 
-// 判断面板按钮是否支持随动
-const isPanelButtonFollowable = (buttonId: string): boolean => {
-    const followableButtons = ['home', 'back', 'recent', 'volume_up', 'volume_down', 'screenshot', 'screen_power']
-    return followableButtons.includes(buttonId)
-}
-
-// 将面板按钮ID转换为对应的Android按键码（数字）
-const panelButtonToKeyCode = (buttonId: string): number | null => {
-    const keyCodeMap: Record<string, number> = {
-        home: 3, // KEYCODE_HOME
-        back: 4, // KEYCODE_BACK
-        recent: 187, // KEYCODE_APP_SWITCH
-        volume_up: 24, // KEYCODE_VOLUME_UP
-        volume_down: 25, // KEYCODE_VOLUME_DOWN
-        screenshot: 120, // KEYCODE_SYSRQ
-        screen_power: 26, // KEYCODE_POWER
-    }
-    return keyCodeMap[buttonId] || null
-}
+// 电源键会切换锁屏状态，仅在来源设备执行。亮灭屏另走绝对状态控制消息。
+const panelKeyCodes = new Map<string, number>([
+    ['home', 3],
+    ['back', 4],
+    ['recent', 187],
+    ['volume_up', 24],
+    ['volume_down', 25],
+    ['volume_mute', 164],
+    ['notification', 83],
+    ['screenshot', 120],
+])
 
 // 随动目标：其它设备的预览进程或投屏进程（投屏期间预览进程已停止）；
 // 同一设备可能同时有主投屏与应用投屏多个连接，每台设备只下发一次，避免手机上执行两次
@@ -507,7 +591,8 @@ const followTargets = (sourceDeviceId: string): Array<{ws: WebSocket; deviceId: 
 
 // 处理面板按钮的随动模式 - 将按钮操作转换为key事件并广播
 const handlePanelButtonFollowMode = (sourceDeviceId: string, buttonId: string) => {
-    const keyCode = panelButtonToKeyCode(buttonId)
+    if (!sourceDeviceId || !deviceFollowMode.get(sourceDeviceId) || !deviceMirrors(sourceDeviceId).length) return
+    const keyCode = panelKeyCodes.get(buttonId)
     if (!keyCode) {
         Log.info(`FollowMode: Unknown button ${buttonId}, skip broadcasting`)
         return
@@ -598,12 +683,15 @@ const handleFollowMode = (sourceDeviceId: string, eventData: any) => {
 }
 
 const stop = () => {
+    blurredMirrors.clear()
+    mirrorControls.clear()
     if (wss) {
         // 先给所有DeviceManage和DeviceMirror发送quit命令
         const quitMessage = JSON.stringify({type: 'quit'})
         clients.forEach((clientSet, clientType) => {
             if (clientType === 'DeviceManage' || clientType === 'DeviceMirror') {
                 clientSet.forEach((ws) => {
+                    if (clientType === 'DeviceMirror') endShortcuts(ws)
                     if (ws.readyState === WebSocket.OPEN) {
                         try {
                             ws.send(quitMessage)
@@ -657,14 +745,102 @@ ipcMain.handle('serve:getPort', async () => {
 })
 
 ipcMain.handle('serve:getAddress', async () => {
+    if (!wss || starting) await start()
     return getAddress()
+})
+
+// 失焦立即中断长按、滑动和连点，保留当前方案供再次获焦使用。监听结束时清理会话记录。
+ipcMain.on('serve:mirrorFocus', (_, deviceId: string, mirrorId: string, focused: boolean | null) => {
+    if (!deviceId || !mirrorId || (focused !== null && typeof focused !== 'boolean')) return
+    const owner = blurredMirrors.get(mirrorId)
+    if (owner && owner !== deviceId) return
+    if (focused === false) blurredMirrors.set(mirrorId, deviceId)
+    else blurredMirrors.delete(mirrorId)
+    if (!focused) {
+        for (const ws of deviceMirrors(deviceId)) {
+            if (mirrorIds.get(ws) === mirrorId) releaseTouches(ws)
+        }
+    }
+})
+
+const activeMirrors = (deviceId: string, mirrorId: string) =>
+    deviceMirrors(deviceId).filter((ws) => mirrorIds.get(ws) === mirrorId && !quitting.has(ws))
+
+/** 会话开关和配置刷新共用请求序号。仅在写入成功后提交，迟到的失败不能覆盖新请求。 */
+async function setMirrorControls(deviceId: string, mirrorId: string, controls: MirrorControls | null) {
+    if (!deviceId || !mirrorId) return false
+    const targets = activeMirrors(deviceId, mirrorId)
+    if (controls === null) {
+        mirrorControls.delete(sessionKey(deviceId, mirrorId))
+        targets.forEach(endShortcuts)
+        return true
+    }
+    if (targets.length !== 1 || typeof controls?.shortcuts !== 'boolean' || typeof controls.mapping !== 'boolean') {
+        return false
+    }
+    const ws = targets[0]
+    const request = Symbol()
+    shortcutRequests.set(ws, request)
+    let layers: ShortcutLayers | undefined
+    try {
+        layers = await shortcuts.loadLayers()
+        if (shortcutRequests.get(ws) !== request || !isOpenMirror(ws)) return false
+        releaseTouches(ws)
+        shortcutRunners.delete(ws)
+        return await deliverShortcuts(ws, layers, request, controls)
+    } catch (error) {
+        Log.error('MirrorControls.send', String(error))
+        // 发送失败时客户端可能已收到新键位，重新下发最后一份已确认的开关组合。
+        if (layers && shortcutRequests.get(ws) === request && isOpenMirror(ws)) {
+            await deliverShortcuts(ws, layers, request).catch((reason) =>
+                Log.error('MirrorControls.restore', String(reason)),
+            )
+        }
+        return false
+    }
+}
+
+ipcMain.handle('serve:setMirrorControls', (_, deviceId: string, mirrorId: string, controls: MirrorControls | null) =>
+    setMirrorControls(deviceId, mirrorId, controls),
+)
+
+// 文本交回发起粘贴的镜像。只允许唯一匹配，避免断线或重连期间输入到其他屏幕。
+ipcMain.handle('serve:pasteText', (_, deviceId: string, mirrorId: string, text: string) => {
+    if (!mirrorId || !text) return false
+    const targets = activeMirrors(deviceId, mirrorId)
+    if (targets.length !== 1) return false
+    targets[0].send(JSON.stringify({type: 'text', id: genId(), data: {text}}))
+    return true
 })
 
 ipcMain.handle('serve:getToken', async () => {
     return getToken()
 })
 
+// 主窗已经执行了来源设备的 ADB 按键，此处只派发给跟随设备。
+ipcMain.handle('serve:followPanel', (_event, deviceId: string, buttonId: string) => {
+    handlePanelButtonFollowMode(deviceId, buttonId)
+})
+
 // 快捷键配置改动后，把最新配置推给已打开的投屏窗口
+ipcMain.handle('serve:shortcutProfiles', () => readProfiles())
+
+// 文件提交成功后，即使连接不可用也返回新修订号。重试只下发，不重复落盘。
+ipcMain.handle(
+    'serve:saveShortcutProfiles',
+    async (_, revision: number, change: ProfileChange): Promise<ProfileResult> => {
+        const {state, target} = changeProfiles(revision, change)
+        if (!target) return {state, delivery: 'unchanged'}
+        try {
+            const sent = await sendShortcuts(target)
+            return {state, delivery: sent ? 'sent' : 'idle'}
+        } catch (error) {
+            Log.error('ShortcutProfiles.send', String(error))
+            return {state, delivery: 'failed'}
+        }
+    },
+)
+
 ipcMain.handle('serve:shortcutsSync', async () => {
     await sendShortcuts()
     return true
