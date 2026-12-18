@@ -9,6 +9,8 @@ export {defaultLocale, langMessageList, t} from '../lib/i18n'
 
 const readyAsync = async () => {
     setLocale(await ConfigMain.get('lang', defaultLocale))
+    // 菜单和托盘使用启动时的语言，供设置页判断是否需要提示重启。
+    await ConfigMain.setEnv('startupLocale', getLocale())
 }
 
 export const ConfigLang = {

@@ -12,6 +12,11 @@ const set = async (key: string, value: any) => {
     return ipcRenderer.invoke('config:set', key, value)
 }
 
+// 滑块预览只更新当前主窗，松手后再通过 set 持久化。
+const previewDesktopOpacity = (value: number | null) => {
+    ipcRenderer.send('config:previewDesktopOpacity', value)
+}
+
 const allEnv = async () => {
     return ipcRenderer.invoke('config:allEnv')
 }
@@ -28,6 +33,7 @@ export default {
     all,
     get,
     set,
+    previewDesktopOpacity,
     allEnv,
     getEnv,
     setEnv,

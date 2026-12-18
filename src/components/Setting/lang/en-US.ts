@@ -1,0 +1,20 @@
+export default {
+    'mirrorQuality.usbQuality': 'USB quality',
+    'mirrorQuality.wifiQuality': 'Wi-Fi quality',
+    'mirrorQuality.fast': 'Fast',
+    'mirrorQuality.high': 'High quality',
+    'mirrorQuality.inherit': 'Reset to default bitrate',
+    'mirrorQuality.maxSize': 'Main screen resolution limit (long edge)',
+    'mirrorQuality.maxFps': 'Maximum frame rate',
+    'mirrorQuality.unlimited': 'Unlimited',
+    'mirrorQuality.defaultSize': 'Automatic (640 px on relayed connections)',
+    'mirrorQuality.wifiAwake': 'Keep phone awake during Wi-Fi mirroring',
+    'mirrorQuality.wifiAwakeHint': 'Extends the display timeout during the next Wi-Fi main-screen session, even on battery. scrcpy restores it on exit. Custom timeout, screen-off or no-cleanup options take priority.',
+    'mirrorQuality.wifiAwakeUnsupported': 'This client cannot temporarily change the display timeout.',
+    'mirrorQuality.wifiAwakeRetry': 'Detection failed. Retry Wi-Fi keep-awake check',
+    'mirrorQuality.awake': 'Keep phone awake during USB mirroring',
+    'mirrorQuality.hint':
+        'Restart mirroring to apply changes. Per-device rates override connection defaults. Custom arguments take priority.',
+    'mirrorQuality.fpsTip': 'Defaults to 60. Choose unlimited or enter a custom rate.',
+    'mirrorQuality.globalRateTip': 'Applies when USB or Wi-Fi quality is reset to its default.',
+}

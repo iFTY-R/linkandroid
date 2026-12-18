@@ -84,12 +84,12 @@ const fireLocaleChange = (lang: string) => {
     })
 }
 
-export const changeLocale = (lang: string) => {
+export const changeLocale = async (lang: string) => {
     lang = normalizeLocale(lang)
+    // 写入失败时主界面与托盘应继续使用先前的语言。
+    await window.$mapi.config.set('lang', lang)
     i18n.global.locale.value = lang as any
-    window.$mapi.config.set('lang', lang).then(() => {
-        fireLocaleChange(lang)
-    })
+    fireLocaleChange(lang)
 }
 
 export const t = (key: string, param: object | null = null) => {

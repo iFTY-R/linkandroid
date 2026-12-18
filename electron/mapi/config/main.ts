@@ -1,4 +1,5 @@
 import path from 'node:path'
+import {randomUUID} from 'node:crypto'
 import {AppEnv} from '../env'
 import fs from 'node:fs'
 import {ipcMain} from 'electron'
@@ -49,13 +50,21 @@ const loadIfNeed = () => {
     }
 }
 
-const save = () => {
+const save = (snapshot = data) => {
     const p = filePath()
     const dir = path.dirname(p)
     if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, {recursive: true})
     }
-    fs.writeFileSync(p, JSON.stringify(data, null, 4))
+    // 在同一目录写完再替换，避免磁盘写满时截断已有配置。
+    const temp = p + '.' + randomUUID() + '.tmp'
+    try {
+        fs.writeFileSync(temp, JSON.stringify(snapshot, null, 4), {flag: 'wx'})
+        fs.renameSync(temp, p)
+    } catch (error) {
+        fs.rmSync(temp, {force: true})
+        throw error
+    }
 }
 
 const all = async () => {
@@ -66,16 +75,25 @@ const all = async () => {
 const get = async (key: string, defaultValue: any = null) => {
     loadIfNeed()
     if (!(key in data)) {
-        data[key] = defaultValue
-        save()
+        await set(key, defaultValue)
     }
     return data[key]
 }
 
+const listeners = new Set<(key: string, value: unknown) => void>()
+
+/** 仅在配置成功写入后通知主进程窗口，关闭时取消订阅。 */
+const onChange = (listener: (key: string, value: unknown) => void) => {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+}
+
 const set = async (key: string, value: any) => {
     loadIfNeed()
+    // 保存失败时，后续下载仍需读到上一次成功保存的目录。
+    save({...data, [key]: value})
     data[key] = value
-    save()
+    listeners.forEach((listener) => listener(key, value))
 }
 
 const allEnv = async () => {
@@ -120,6 +138,7 @@ ipcMain.handle('config:setEnv', async (_, key: string, value: any) => {
 })
 
 export const ConfigMain = {
+    onChange,
     all,
     get,
     set,

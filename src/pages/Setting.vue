@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import {nextTick, onBeforeUnmount, onMounted, ref} from 'vue'
+import {nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue'
+import {useRouter} from 'vue-router'
 import SettingAbout from '../components/Setting/SettingAbout.vue'
 import SettingBasic from '../components/Setting/SettingBasic.vue'
 import SettingCli from '../components/Setting/SettingCli.vue'
@@ -17,6 +18,20 @@ import IconSettings from '~icons/lucide/settings'
 import IconUser from '~icons/lucide/user'
 
 const activeTab = ref('basic')
+const router = useRouter()
+const scrollArea = ref<HTMLElement>()
+// 各页签共用右侧滚动区，切换后从标题开始，避免沿用上一页的滚动位置。
+watch(activeTab, () => scrollArea.value?.scrollTo(0, 0), {flush: 'post'})
+
+// 由导航进入时回到原页面，直接打开设置时回到设备列表。
+function closeSettings() {
+    const previous = router.options.history.state.back
+    if (typeof previous === 'string' && previous.startsWith('/') && !previous.startsWith('/setting')) {
+        router.back()
+    } else {
+        void router.replace('/device')
+    }
+}
 
 interface SettingTab {
     key: string
@@ -38,6 +53,11 @@ const doSelectTab = (key: string) => {
 }
 
 onMounted(() => {
+    if (router.currentRoute.value.query.section === 'shortcut') activeTab.value = 'shortcut'
+    // 从投屏诊断直接进入现有连接组，保留正常返回设备页的历史记录。
+    if (router.currentRoute.value.query.section === 'connection') {
+        scrollArea.value?.querySelector('#connectionSettings')?.scrollIntoView({block: 'start'})
+    }
     testActionSet('setting.ready', async () => {})
     testActionSet('setting.tab.basic', () => {
         activeTab.value = 'basic'
@@ -103,32 +123,36 @@ onBeforeUnmount(() => {
 </style>
 
 <template>
-    <div class="flex select-none">
-        <div
-            class="p-6 w-48 flex-shrink-0 border-r border-solid border-gray-100 dark:border-gray-800"
-            role="tablist"
-            aria-orientation="vertical"
-        >
-            <div
-                v-for="tab in tabs"
-                :key="tab.key"
-                class="setting-tab p-2 rounded-lg mb-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--primary-6))]"
-                :class="activeTab === tab.key ? 'tab-active' : ''"
-                :data-testid="`setting-tab-${tab.key}`"
-                role="tab"
-                tabindex="0"
-                :aria-selected="activeTab === tab.key"
-                @click="doSelectTab(tab.key)"
-                @keydown.enter.prevent="doSelectTab(tab.key)"
-                @keydown.space.prevent="doSelectTab(tab.key)"
-            >
-                <div class="text-base flex items-center gap-2 whitespace-nowrap">
-                    <component :is="tab.icon" aria-hidden="true" />
-                    {{ t(tab.labelKey) }}
+    <div class="flex select-none" style="height: calc(100vh - var(--window-header-height))">
+        <div class="flex flex-col w-48 flex-shrink-0 border-r border-solid border-gray-100 dark:border-gray-800">
+            <div class="p-6 overflow-y-auto flex-grow" role="tablist" aria-orientation="vertical">
+                <div
+                    v-for="tab in tabs"
+                    :key="tab.key"
+                    class="setting-tab p-2 rounded-lg mb-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--primary-6))]"
+                    :class="activeTab === tab.key ? 'tab-active' : ''"
+                    :data-testid="`setting-tab-${tab.key}`"
+                    role="tab"
+                    tabindex="0"
+                    :aria-selected="activeTab === tab.key"
+                    @click="doSelectTab(tab.key)"
+                    @keydown.enter.prevent="doSelectTab(tab.key)"
+                    @keydown.space.prevent="doSelectTab(tab.key)"
+                >
+                    <div class="text-base flex items-center gap-2 whitespace-nowrap">
+                        <component :is="tab.icon" aria-hidden="true" />
+                        {{ t(tab.labelKey) }}
+                    </div>
                 </div>
             </div>
+            <div class="p-4">
+                <a-button id="closeSettings" long @click="closeSettings">
+                    <template #icon><i-lucide-x /></template>
+                    {{ t('setting.closeSettings') }}
+                </a-button>
+            </div>
         </div>
-        <div class="flex-grow overflow-y-auto" style="height: calc(100vh - var(--window-header-height))">
+        <div id="settingScroll" ref="scrollArea" class="flex-grow min-w-0 overflow-y-auto">
             <div v-show="activeTab === 'basic'">
                 <div class="p-6">
                     <div class="text-3xl font-bold mb-6 flex items-center gap-2">

@@ -11,6 +11,8 @@ type BroadcastType =
     | 'ConfigEnvChange'
     | 'UserChange'
     | 'DarkModeChange'
+    | 'MirrorDisplayChange'
+    | 'ShortcutProfilesChange'
     | 'HotkeyWatch'
     | 'Notice'
     | 'MonitorEvent'
