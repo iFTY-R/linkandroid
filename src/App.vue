@@ -15,6 +15,10 @@ import UpdateFloatBar from './components/common/UpdateFloatBar.vue'
 import zhCN from '@arco-design/web-vue/es/locale/lang/zh-cn'
 import enUS from '@arco-design/web-vue/es/locale/lang/en-us'
 import {doCheckForUpdate} from './components/common/util'
+import {useKnownDeviceDiscovery} from './pages/Device/discovery/knownDevices'
+
+// 发现任务跟随主窗口，切换路由时继续使用同一个订阅。
+useKnownDeviceDiscovery()
 
 const locales = {
     'zh-CN': zhCN,

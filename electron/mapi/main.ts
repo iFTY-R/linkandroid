@@ -58,7 +58,8 @@ export const MAPI = {
         await $mapi.project.ensureMigrated()
         await $mapi.history.init()
         await $mapi.event.init()
-        await $mapi.serve.start()
+        // 服务失败仍需进入设备页提供诊断。渲染端获取地址时会重试，失败原因已在服务内记录。
+        await $mapi.serve.start().catch(() => undefined)
         await $mapi.httpserver.start()
         $mapi.opencodeAgent.register()
     },

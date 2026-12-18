@@ -142,11 +142,10 @@ export const devProResolve = (relativePath: string): string | null => {
 }
 
 /**
- * Resolve ADB binary path: try pro project first in dev mode, fall back to extra resources.
- * Throws if neither exists.
+ * 同级开发项目中的 adb-macos 只适用于 macOS，其他平台使用自己的资源。
  */
 export const resolveAdbBin = (): string => {
-    return devProResolve('app/deps/work/install/adb-macos/adb') || extraResolveBin('scrcpy/adb')
+    return (isMac && devProResolve('app/deps/work/install/adb-macos/adb')) || extraResolveBin('scrcpy/adb')
 }
 
 export const extraResolveBin = (filePath: string): string => {

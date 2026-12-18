@@ -14,6 +14,18 @@ export function isIPWithPort(ip: string) {
     return regex.test(ip)
 }
 
+/** 连接端口和配对端口独立校验，允许带前导零的五位以内端口。 */
+export function validPort(value: string) {
+    return /^\d{1,5}$/.test(value) && Number(value) > 0 && Number(value) <= 65535
+}
+
+/** 粘贴完整 IPv4 地址时，保留端口原文，交给对应字段提示空值、超长和越界。 */
+export function splitConnectionAddress(value: string) {
+    const [host, port, extra] = value.trim().split(':')
+    if (port === undefined || extra !== undefined || !isIPWithPort(host + ':1')) return
+    return {host, port}
+}
+
 export function parseIPPort(ip: string) {
     const [ip_, port] = ip.split(':')
     return {

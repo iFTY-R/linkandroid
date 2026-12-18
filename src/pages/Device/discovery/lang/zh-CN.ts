@@ -1,0 +1,15 @@
+export default {
+    'device.wifi.guide': '如何连接无线设备？',
+    'device.wifi.network': '手机开启 Wi-Fi，电脑与手机接入同一局域网。',
+    'device.wifi.pair': 'Android 11 及以上可打开开发者选项中的无线调试，在电脑上选择“连接设备 → 二维码配对”或“配对码配对”。',
+    'device.wifi.usb': 'Android 5–10 可通过 USB 启用无线，11 及以上也可使用。用数据线连接，开启 USB 调试并在手机上授权，再从 USB 设备卡菜单选择“添加为网络设备”。无线设备上线后再拔线。',
+    'device.wifi.retryUsb': '原 USB 设备 {id} 最近状态为{state}。请检查手机 Wi-Fi 和同网条件。可重试连接，或插线授权后重新添加为网络设备。',
+    'device.wifi.retryWifi': '原无线设备 {id} 最近状态为{state}。请检查手机 Wi-Fi 和同网条件，刷新设备后重新连接，再关闭网络端口。',
+    'device.wifi.unknown': '未确认',
+    'device.wifi.noUsb': '请先用数据线连接手机，开启 USB 调试并授权。手机需开启 Wi-Fi 并与电脑处于同一局域网。',
+    'discovery.label': '通过 Wi-Fi 发现已配置的设备',
+    'discovery.tip': '在“连接网络设备”中选择已发现的手机，填入地址后手动连接。',
+    'discovery.searching': '正在检查已保存设备的无线广播…',
+    'discovery.empty': '暂无匹配的无线设备。请确认手机和电脑处于同一网络，并开启无线调试。',
+    'discovery.failed': '读取无线广播失败，稍后自动重试。也可以手动输入地址。',
+}

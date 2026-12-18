@@ -3,6 +3,7 @@ import {DeviceRecord, EnumDeviceStatus} from '../../types/Device'
 import {Dialog} from '../../lib/dialog'
 import {t} from '../../lang'
 import {parseIPPort} from '../../lib/linkandroid'
+import {useDeviceStore} from '../../store/modules/device'
 
 const props = defineProps<{
     device: DeviceRecord
@@ -12,15 +13,16 @@ const doDisconnect = async () => {
         Dialog.tipError(t('device.notConnected'))
         return
     }
-    Dialog.loadingOn(t('device.disconnecting'))
+    const loadingTip = Dialog.loadingOn(t('device.disconnecting'))
     try {
         const {ip, port} = parseIPPort(props.device.id)
+        if (props.device.tailscaleNodeId) await useDeviceStore().edit(props.device, {tailscaleNodeId: undefined})
         await window.$mapi.adb.disconnect(ip, port)
         Dialog.tipSuccess(t('device.disconnectSuccess'))
     } catch (e) {
         Dialog.tipError(t('device.disconnectFailed'))
     } finally {
-        Dialog.loadingOff()
+        loadingTip.close()
     }
 }
 </script>

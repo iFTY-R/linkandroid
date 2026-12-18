@@ -4,7 +4,8 @@ import {onBeforeUnmount, onMounted, onUnmounted, ref} from 'vue'
 import {t} from '../../lang'
 import {testActionSet, testActionUnset} from '../../utils/test'
 import {Dialog} from '../../lib/dialog'
-import {mapError} from '../../lib/error'
+import {connectionIssue, type ConnectionIssue} from '../../lib/connectionIssue'
+import DeviceConnectionHelp from './DeviceConnectionHelp.vue'
 
 const visible = ref(false)
 const qrcodeUrl = ref('')
@@ -14,11 +15,16 @@ const pairingStatus = ref<'waiting' | 'pairing' | 'connecting' | 'connecting-fal
     'waiting',
 )
 const statusMessage = ref('')
-let countDownTimer: any = null
+const issue = ref<ConnectionIssue>()
+let countDownTimer: ReturnType<typeof setInterval> | null = null
+let closeTimer: ReturnType<typeof setTimeout> | null = null
+let generationLoading: ReturnType<typeof Dialog.loadingOn> | null = null
+let scannerActive = false
 let pairingGeneration = 0
 
 const emit = defineEmits({
     update: () => true,
+    manual: () => true,
 })
 
 /**
@@ -35,34 +41,64 @@ const randomServiceName = () => {
     return `adbqr-${suffix}`
 }
 
-/** adb masks every pairing failure as "protocol fault (couldn't read status message)". */
-const pairingErrorText = (error?: string) => {
-    if (!error) return t('device.pairingFailed')
-    if (/protocol fault/i.test(error)) return t('device.pairingFailedHint')
-    if (/timed out/i.test(error)) return t('device.pairingTimeout')
-    return error
-}
-
 const show = async () => {
     visible.value = true
     await startPairingService()
 }
 
-const hide = () => {
+const stopCountDown = () => {
+    if (countDownTimer !== null) {
+        clearInterval(countDownTimer)
+        countDownTimer = null
+    }
+}
+
+const closeGenerationLoading = () => {
+    generationLoading?.close()
+    generationLoading = null
+}
+
+/** 先使旧回调失效。scannerCancel 只取当前扫描 ID，必须在下一次扫描启动前调用。 */
+const resetPairing = () => {
     pairingGeneration++
-    void window.$mapi.adb.scannerCancel()
-    visible.value = false
     stopCountDown()
+    if (closeTimer !== null) {
+        clearTimeout(closeTimer)
+        closeTimer = null
+    }
+    closeGenerationLoading()
+    if (scannerActive) {
+        scannerActive = false
+        void window.$mapi.adb.scannerCancel().catch(() => {
+            console.error('Cancel pairing scan failed')
+        })
+    }
     qrcodeUrl.value = ''
     pairingCode.value = ''
     pairingStatus.value = 'waiting'
     statusMessage.value = ''
+    issue.value = undefined
+}
+
+// 扫码失败后销毁本轮二维码和扫描器，保留窗口供查看帮助、重新生成。
+const showFailure = (reason: ConnectionIssue, message: string) => {
+    resetPairing()
+    // missing 的通用引导面向 USB，扫码时应提示检查无线调试的连接地址。
+    issue.value = reason === 'missing' ? 'connect' : reason
+    pairingStatus.value = 'error'
+    statusMessage.value = message
+}
+
+const hide = () => {
+    visible.value = false
+    resetPairing()
 }
 
 const startPairingService = async () => {
-    const generation = ++pairingGeneration
+    resetPairing()
+    const generation = pairingGeneration
     try {
-        Dialog.loadingOn(t('device.generatingQrcode'))
+        generationLoading = Dialog.loadingOn(t('device.generatingQrcode'))
 
         // 生成 6 位随机密码
         const password = Math.floor(100000 + Math.random() * 900000).toString()
@@ -74,7 +110,7 @@ const startPairingService = async () => {
         // 使用 escrcpy 格式的二维码
         const qrData = `WIFI:T:ADB;S:${serviceName};P:${password};;`
 
-        qrcodeUrl.value = await QRCode.toDataURL(qrData, {
+        const url = await QRCode.toDataURL(qrData, {
             width: 400,
             height: 400,
             margin: 2,
@@ -84,98 +120,91 @@ const startPairingService = async () => {
             },
         })
 
-        Dialog.loadingOff()
+        if (generation !== pairingGeneration) return
+        qrcodeUrl.value = url
+        closeGenerationLoading()
         Dialog.tipSuccess(t('device.qrcodeGenerateSuccess'))
-        startCountDown()
+        startCountDown(generation)
 
         // 启动自动扫描和配对
         pairingStatus.value = 'waiting'
         statusMessage.value = t('device.waitingScanQRCode')
 
-        console.log('Start scanning device...', serviceName)
-
+        let phase: ConnectionIssue = 'scan'
+        let scanIssue: ConnectionIssue | undefined
         try {
+            scannerActive = true
             const result = await window.$mapi.adb.scannerConnect(
                 password,
                 (status: string, error?: string) => {
-                    if (generation !== pairingGeneration) return
-                    console.log('Pairing status update:', status, error)
+                    if (generation !== pairingGeneration || !scannerActive) return
+                    // 扫码后由主进程管理配对和连接等待，避免二维码到期打断已开始的连接。
+                    if (status !== 'scanning') stopCountDown()
                     if (status === 'scanning') {
                         pairingStatus.value = 'waiting'
                         statusMessage.value = t('device.waitingScanQRCode')
                     } else if (status === 'pairing') {
+                        phase = 'pair'
                         pairingStatus.value = 'pairing'
                         statusMessage.value = t('device.pairingDevice')
                     } else if (status === 'connecting') {
+                        phase = 'connect'
                         pairingStatus.value = 'connecting'
                         statusMessage.value = t('device.connectingDevice')
                     } else if (status === 'connecting-fallback') {
+                        phase = 'connect'
                         pairingStatus.value = 'connecting-fallback'
                         statusMessage.value = t('device.connectingFallback')
                     } else if (status === 'connected') {
                         pairingStatus.value = 'connected'
                         statusMessage.value = t('device.deviceConnectSuccess')
                     } else if (status === 'error') {
-                        pairingStatus.value = 'error'
-                        statusMessage.value = pairingErrorText(error)
+                        scanIssue = connectionIssue(error, phase)
                     }
                 },
                 serviceName,
             )
 
-            console.log('Pairing result:', result)
-
             if (generation !== pairingGeneration) return
+            scannerActive = false
+            stopCountDown()
 
             if (result.success) {
+                pairingStatus.value = 'connected'
+                statusMessage.value = t('device.deviceConnectSuccess')
                 Dialog.tipSuccess(t('device.qrcodePairingSuccess'))
-                emit('update')
-                setTimeout(() => {
-                    hide()
+                closeTimer = setTimeout(() => {
+                    if (generation === pairingGeneration) hide()
                 }, 1000)
+                emit('update')
             } else {
-                Dialog.tipError(t('device.pairingFailedWithError', {error: pairingErrorText(result.error)}))
+                const reason = connectionIssue(result.error, scanIssue || phase)
+                const failure = pairingStatus.value.startsWith('connecting')
+                    ? 'device.connectFailed'
+                    : 'device.pairingFailed'
+                showFailure(reason, t(reason === 'timeout' ? 'device.pairingTimeout' : failure))
             }
         } catch (connectError) {
             if (generation !== pairingGeneration) return
-            console.error('scannerConnect call error:', connectError)
-            Dialog.tipError(t('device.pairingProcessError', {error: connectError}))
-            pairingStatus.value = 'error'
-            statusMessage.value = t('device.pairingProcessErrorShort')
+            scannerActive = false
+            showFailure(connectionIssue(connectError, scanIssue || phase), t('device.pairingProcessErrorShort'))
         }
-    } catch (error) {
-        console.error('Generate pairing QR code error:', error)
-        Dialog.loadingOff()
-        Dialog.tipError(mapError(error))
-        pairingStatus.value = 'error'
-        statusMessage.value = t('device.qrcodeGenerateFailed')
+    } catch {
+        if (generation !== pairingGeneration) return
+        showFailure('scan', t('device.qrcodeGenerateFailed'))
     }
 }
 
-const startCountDown = () => {
+const startCountDown = (generation: number) => {
     countDown.value = 60
     countDownTimer = setInterval(() => {
+        if (generation !== pairingGeneration || pairingStatus.value !== 'waiting') return
         countDown.value--
+        if (countDown.value === 50) statusMessage.value = t('device.qrStillWaiting')
         if (countDown.value <= 0) {
-            stopCountDown()
-            if (pairingStatus.value !== 'connected') {
-                Dialog.tipError(t('device.pairingTimeout'))
-                hide()
-            }
+            showFailure('timeout', t('device.pairingTimeout'))
         }
     }, 1000)
-}
-
-const stopCountDown = () => {
-    if (countDownTimer) {
-        clearInterval(countDownTimer)
-        countDownTimer = null
-    }
-}
-
-const regenerate = () => {
-    stopCountDown()
-    startPairingService()
 }
 
 onMounted(() => {
@@ -189,9 +218,7 @@ onUnmounted(() => {
     testActionUnset('device.wirelessPairing.show')
 })
 
-onBeforeUnmount(() => {
-    stopCountDown()
-})
+onBeforeUnmount(resetPairing)
 
 defineExpose({
     show,
@@ -200,12 +227,23 @@ defineExpose({
 </script>
 
 <template>
-    <a-modal v-model:visible="visible" width="min(860px, 95vw)" title-align="start" @cancel="hide" :closable="false">
+    <a-modal
+        v-model:visible="visible"
+        width="min(860px, 95vw)"
+        modal-class="modal-independent-scroll"
+        :body-style="{overflow: 'auto'}"
+        title-align="start"
+        @cancel="hide"
+        :closable="false"
+    >
         <template #title>
             {{ $t('device.wirelessPairing') }}
         </template>
         <template #footer>
-            <a-button @click="regenerate" type="outline">
+            <a-button v-if="pairingStatus === 'waiting' || issue" @click="hide(), emit('manual')">
+                {{ $t('device.qrUseCode') }}
+            </a-button>
+            <a-button @click="startPairingService" type="outline">
                 <template #icon>
                     <i-lucide-refresh-cw />
                 </template>
@@ -216,11 +254,16 @@ defineExpose({
             </a-button>
         </template>
         <div class="-mx-2 -my-4">
-            <div v-if="qrcodeUrl && pairingCode" class="flex gap-2">
+            <div v-if="issue" class="space-y-3 py-3">
+                <div role="alert" class="text-red-600">{{ statusMessage }}</div>
+                <DeviceConnectionHelp :issue="issue" expanded />
+            </div>
+            <div v-else-if="qrcodeUrl && pairingCode" class="flex flex-col md:flex-row gap-2">
                 <!-- Left: QR Code and Pairing Info -->
-                <div class="left-panel flex-shrink-0" style="width: 25rem">
+                <div class="left-panel min-w-0 flex-1">
                     <!-- Countdown Timer -->
                     <div
+                        v-if="pairingStatus === 'waiting'"
                         class="mb-3 p-3 rounded-lg"
                         :class="countDown > 10 ? 'bg-blue-50 dark:bg-blue-900/20' : 'bg-red-50 dark:bg-red-900/20'"
                     >
@@ -251,7 +294,7 @@ defineExpose({
 
                     <!-- QR Code -->
                     <div class="qrcode-container bg-white p-4 rounded-lg mb-3 text-center">
-                        <img :src="qrcodeUrl" style="max-width: 150px" alt="Pairing QR Code" class="w-full mx-auto" />
+                        <img :src="qrcodeUrl" style="max-width: 200px" alt="Pairing QR Code" class="w-full mx-auto" />
                     </div>
 
                     <!-- Pairing Code -->
@@ -300,7 +343,7 @@ defineExpose({
                 </div>
 
                 <!-- Right: Instructions and Warnings -->
-                <div class="right-panel flex-grow space-y-4">
+                <div class="right-panel min-w-0 flex-1 space-y-4">
                     <!-- Instructions -->
                     <div class="p-4 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
                         <div class="text-sm text-blue-800 dark:text-blue-200">

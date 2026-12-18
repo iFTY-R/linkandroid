@@ -1,7 +1,13 @@
 <script setup lang="ts">
-import {onMounted, onUnmounted, ref} from 'vue'
+import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
+import {handleModalKeydown, useModalFocus} from '../../lib/modalFocus'
+import {isIPWithPort, splitConnectionAddress, validPort} from '../../lib/linkandroid'
+import WirelessGuide from './WirelessGuide.vue'
+import type {ShellController} from '../../types/Device'
 import {Dialog} from '../../lib/dialog'
-import {mapError} from '../../lib/error'
+import {connectionIssue, type ConnectionIssue} from '../../lib/connectionIssue'
+import TailscalePicker from './TailscalePicker.vue'
+import DeviceConnectionHelp from './DeviceConnectionHelp.vue'
 import {t} from '../../lang'
 import {testActionSet, testActionUnset} from '../../utils/test'
 
@@ -10,96 +16,219 @@ const ipAddress = ref('')
 const pairingPort = ref('')
 const connectPort = ref('')
 const pairingCode = ref('')
-const isConnecting = ref(false)
+const stage = ref<'idle' | 'pair' | 'connect' | 'check'>('idle')
+const isConnecting = computed(() => stage.value !== 'idle')
+const paired = ref(false)
+const errorMessage = ref('')
+const submitted = ref(false)
+const issue = ref<ConnectionIssue>()
+const helpTarget = ref('')
+const formPanel = ref<HTMLElement>()
 
-const emit = defineEmits({
-    update: () => true,
+const focusField = (index: number) => {
+    formPanel.value?.querySelectorAll('input')[index]?.focus()
+}
+
+// 等待中原输入框会禁用。把焦点留给关闭按钮，失败后回到可修正的字段。
+watch(
+    isConnecting,
+    (busy) => {
+        if (!visible.value) return
+        if (busy)
+            formPanel.value?.closest('.arco-modal')?.querySelector<HTMLElement>('.arco-modal-footer button')?.focus()
+        else focusField(paired.value ? 1 : 3)
+    },
+    {flush: 'post'},
+)
+
+const restoreFocus = useModalFocus(visible, () => focusField(0))
+const onKeydown = (event: KeyboardEvent) => {
+    handleModalKeydown(event)
+    if (!event.cancelBubble && event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+        event.preventDefault()
+        if (!event.repeat) doConnect()
+    }
+}
+
+const statusText = computed(() => {
+    if (stage.value === 'pair') return t('device.pairingDevice')
+    if (stage.value === 'connect') return t('device.pairedConnecting')
+    return t('device.checkingTarget')
 })
+const emit = defineEmits({update: () => true})
 
-const show = () => {
-    visible.value = true
-    ipAddress.value = ''
+// 只有当前提交持有此取消句柄。关闭和超时同时结束等待，迟到的控制器单独回收。
+let cancelAttempt: (() => void) | undefined
+
+const resetPairing = () => {
+    issue.value = undefined
+    helpTarget.value = ''
+    paired.value = false
+    submitted.value = false
     pairingPort.value = ''
-    connectPort.value = ''
     pairingCode.value = ''
-    isConnecting.value = false
+    errorMessage.value = ''
 }
 
 const hide = () => {
+    cancelAttempt?.()
     visible.value = false
+    stage.value = 'idle'
     ipAddress.value = ''
-    pairingPort.value = ''
     connectPort.value = ''
-    pairingCode.value = ''
-    isConnecting.value = false
+    resetPairing()
 }
 
+function toggleDialog(open: boolean) {
+    hide()
+    visible.value = open
+}
+
+const show = () => toggleDialog(true)
+
+// 编辑与提交使用相同判定。保留非法粘贴的原文供修正，避免静默截断后误连。
+const errors = computed(() => {
+    const ip = ipAddress.value.trim()
+    return {
+        ipAddress: !isIPWithPort(ip + ':1') && (!!ipAddress.value || submitted.value),
+        connectPort: !validPort(connectPort.value.trim()) && (!!connectPort.value || submitted.value),
+        pairingPort: !paired.value && !validPort(pairingPort.value.trim()) && (!!pairingPort.value || submitted.value),
+        pairingCode: !paired.value && !/^\d{6}$/.test(pairingCode.value.trim()) && (!!pairingCode.value || submitted.value),
+    }
+})
+
 const doConnect = async () => {
-    if (!ipAddress.value) {
-        Dialog.tipError(t('device.ipAddressRequired'))
+    if (!visible.value || isConnecting.value) return
+    issue.value = undefined
+    helpTarget.value = ''
+    const ip = ipAddress.value.trim()
+    const port = connectPort.value.trim()
+    const pairPort = pairingPort.value.trim()
+    const code = pairingCode.value.trim()
+    const target = `${ip}:${Number(port)}`
+    submitted.value = true
+    const invalid = Object.values(errors.value).findIndex(Boolean)
+    if (invalid !== -1) {
+        errorMessage.value = ''
+        focusField(invalid)
         return
     }
-    if (!pairingPort.value) {
-        Dialog.tipError(t('device.pairingPortRequired'))
-        return
+
+    const adb = window.$mapi.adb
+    // 帮助只接收已校验的连接地址和分类，配对参数及进程原文留在本次提交内。
+    helpTarget.value = target
+    let controller: ShellController | undefined
+    let deadline: ReturnType<typeof setTimeout> | undefined
+    let poll: ReturnType<typeof setTimeout> | undefined
+    let cancelled = false
+    const interrupted = new Promise<void>((resolve) => {
+        cancelAttempt = () => {
+            cancelled = true
+            cancelAttempt = undefined
+            clearTimeout(deadline)
+            clearTimeout(poll)
+            resolve()
+            controller?.stop()
+        }
+    })
+    const startDeadline = (ms: number) => {
+        clearTimeout(deadline)
+        deadline = setTimeout(() => {
+            if (cancelled) return
+            issue.value = 'timeout'
+            errorMessage.value = t(paired.value ? 'device.pairedTimeout' : 'device.pairingTimeout')
+            stage.value = 'idle'
+            cancelAttempt?.()
+        }, ms)
     }
-    if (!connectPort.value) {
-        Dialog.tipError(t('device.connectPortRequired'))
-        return
-    }
-    if (!pairingCode.value) {
-        Dialog.tipError(t('device.pairingCodeRequired'))
-        return
-    }
 
-    try {
-        isConnecting.value = true
-        Dialog.loadingOn(t('device.pairingConnecting'))
-
-        const pairHost = `${ipAddress.value}:${pairingPort.value}`
-        let pairSuccess = false
-        let pairError = ''
-
-        // 调用adb pair命令
-        await window.$mapi.adb.pair(pairHost, pairingCode.value, {
-            success: (data) => {
-                console.log('Pairing success:', data)
-                pairSuccess = true
-            },
-            error: (msg) => {
-                console.error('Pairing failed:', msg)
-                pairError = msg
-            },
-        })
-
-        // 等待配对完成
-        await new Promise((resolve) => setTimeout(resolve, 2000))
-
-        if (!pairSuccess) {
-            throw new Error(pairError || t('device.pairingFailed'))
+    const run = async () => {
+        if (!paired.value) {
+            stage.value = 'pair'
+            startDeadline(60000)
+            controller = await adb.pair(`${ip}:${Number(pairPort)}`, code)
+            if (cancelled) {
+                controller.stop()
+                return
+            }
+            await controller.result()
+            controller = undefined
+            if (cancelled) return
+            paired.value = true
+            pairingCode.value = ''
         }
 
-        Dialog.tipSuccess(t('device.pairingSuccess'))
+        stage.value = 'connect'
+        startDeadline(30000)
+        await adb.connect(ip, Number(port))
+        if (cancelled) return
 
-        // 配对成功后自动连接
-        await window.$mapi.adb.connect(ipAddress.value, parseInt(connectPort.value))
-        Dialog.tipSuccess(t('device.connectSuccessShort'))
-        emit('update')
-        hide()
+        // ADB 命令完成后设备可能仍在上线。只接受本次地址的实时枚举结果。
+        stage.value = 'check'
+        const maxChecks = 10
+        for (let attempt = 1; attempt <= maxChecks; attempt++) {
+            const devices = await adb.devices()
+            if (cancelled) return
+            const device = devices.find((entry: {id: string}) => entry.id === target)
+            if (device?.type === 'device') {
+                Dialog.tipSuccess(t('device.connectSuccessShort'))
+                hide()
+                emit('update')
+                return
+            }
+            if (device?.type === 'unauthorized') {
+                issue.value = 'unauthorized'
+                errorMessage.value = t('device.pairedUnauthorized')
+                return
+            }
+            if (attempt === maxChecks) {
+                issue.value = device?.type === 'offline' ? 'offline' : 'connect'
+                errorMessage.value = t(device?.type === 'offline' ? 'device.pairedOffline' : 'device.pairedNotReady')
+                return
+            }
+            await new Promise<void>((resolve) => {
+                poll = setTimeout(resolve, 500)
+            })
+            if (cancelled) return
+        }
+    }
+
+    errorMessage.value = ''
+    try {
+        await Promise.race([run(), interrupted])
     } catch (error) {
-        console.error('Pairing code connect error:', error)
-        Dialog.tipError(mapError(error))
+        if (cancelled) return
+        issue.value = connectionIssue(error, paired.value ? 'connect' : 'pair')
+        errorMessage.value = paired.value ? t('device.pairedConnectFailed', {error: ''}) : t('device.pairingFailed')
     } finally {
-        isConnecting.value = false
-        Dialog.loadingOff()
+        clearTimeout(deadline)
+        clearTimeout(poll)
+        if (!cancelled) {
+            cancelAttempt = undefined
+            stage.value = 'idle'
+        }
     }
 }
 
 const fillForm = (data: {ipAddress?: string; pairingPort?: string; connectPort?: string; pairingCode?: string}) => {
-    if (data.ipAddress !== undefined) ipAddress.value = data.ipAddress
-    if (data.pairingPort !== undefined) pairingPort.value = data.pairingPort
-    if (data.connectPort !== undefined) connectPort.value = data.connectPort
-    if (data.pairingCode !== undefined) pairingCode.value = data.pairingCode
+    if (isConnecting.value) return
+    // 最长完整地址由 15 位 IPv4、冒号和 5 位端口组成。
+    const raw = data.ipAddress?.trim()
+    const address = raw && raw.length <= 21 ? splitConnectionAddress(raw) : undefined
+    const host = address?.host ?? raw
+    if (host !== undefined && host !== ipAddress.value) {
+        if (paired.value || isIPWithPort(ipAddress.value.trim() + ':1')) resetPairing()
+        ipAddress.value = host
+    }
+    // 顶部地址中的端口始终是连接端口，配对端口只来自独立输入框。
+    const port = address?.port ?? data.connectPort
+    if (port !== undefined) connectPort.value = port.trim()
+    if (data.pairingPort !== undefined) pairingPort.value = data.pairingPort.trim()
+    if (data.pairingCode !== undefined) pairingCode.value = data.pairingCode.trim()
+    issue.value = undefined
+    helpTarget.value = ''
+    errorMessage.value = ''
+    if (address && !address.port) focusField(1)
 }
 
 onMounted(() => {
@@ -109,12 +238,14 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+    hide()
     testActionUnset('device.pairingCode.show')
     testActionUnset('device.pairingCode.fill')
     testActionUnset('device.pairingCode.submit')
 })
 
 defineExpose({
+    toggleDialog,
     show,
     hide,
     fillForm,
@@ -123,31 +254,62 @@ defineExpose({
 </script>
 
 <template>
-    <a-modal v-model:visible="visible" width="min(860px, 95vw)" title-align="start" @cancel="hide" :closable="false">
+    <a-modal
+        v-model:visible="visible"
+        width="min(860px, 95vw)"
+        modal-class="modal-independent-scroll pairing-dialog"
+        :body-style="{overflow: 'auto'}"
+        title-align="start"
+        @cancel="hide"
+        @close="restoreFocus"
+        @keydown="onKeydown"
+        :closable="false"
+    >
         <template #title> {{ $t('device.pairingCodePairing') }} </template>
         <template #footer>
+            <div v-if="isConnecting" role="status" class="text-left text-sm text-blue-600 mb-2">
+                <i-lucide-loader class="animate-spin" /> {{ statusText }}
+            </div>
+            <div
+                v-if="errorMessage"
+                role="alert"
+                class="max-h-16 overflow-auto text-left text-sm text-red-600 break-words mb-2"
+            >
+                {{ errorMessage }}
+            </div>
             <a-button @click="hide"> {{ $t('common.close') }} </a-button>
             <a-button type="primary" @click="doConnect" :loading="isConnecting">
-                {{ $t('device.connectButton') }}
+                {{ $t(paired ? 'device.retryConnection' : 'device.connectButton') }}
             </a-button>
         </template>
         <div class="-mx-2 -my-4">
-            <div class="flex gap-2">
+            <div class="flex flex-col md:flex-row gap-3">
                 <!-- Left: Input Form -->
-                <div class="left-panel flex-shrink-0 space-y-4" style="width: 25rem">
+                <div ref="formPanel" class="left-panel min-w-0 flex-1 space-y-3">
+                    <TailscalePicker v-if="visible && !paired && !isConnecting" @select="(ipAddress, connectPort) => fillForm({ipAddress, connectPort})" />
                     <!-- IP Address -->
                     <div>
                         <div class="mb-2 text-sm font-medium">{{ $t('device.ipAddress') }}</div>
                         <a-input
-                            v-model="ipAddress"
+                            :model-value="ipAddress"
+                            :max-length="{length: 21, errorOnly: true}"
+                            :error="errors.ipAddress"
+                            :input-attrs="{
+                                'aria-label': $t('device.ipAddress'),
+                                'aria-describedby': errors.ipAddress ? 'pair-ipAddress-error' : undefined,
+                            }"
+                            @update:model-value="fillForm({ipAddress: $event})"
                             :placeholder="$t('device.ipAddressPairPlaceholder')"
-                            :disabled="isConnecting"
+                            :disabled="isConnecting || paired"
                             allow-clear
                         >
                             <template #prefix>
                                 <i-lucide-monitor />
                             </template>
                         </a-input>
+                        <p v-if="errors.ipAddress" id="pair-ipAddress-error" role="alert" class="mt-1 text-xs text-red-600">
+                            {{ $t('device.invalidPairIp') }}
+                        </p>
                     </div>
 
                     <!-- Connect Port -->
@@ -157,7 +319,15 @@ defineExpose({
                             <span class="text-gray-400 text-xs font-normal">{{ $t('device.connectPortHint') }}</span>
                         </div>
                         <a-input
-                            v-model="connectPort"
+                            :model-value="connectPort"
+                            :max-length="{length: 5, errorOnly: true}"
+                            :error="errors.connectPort"
+                            :input-attrs="{
+                                'aria-label': $t('device.connectPort'),
+                                'aria-describedby': errors.connectPort ? 'pair-connectPort-error' : undefined,
+                                inputmode: 'numeric',
+                            }"
+                            @update:model-value="fillForm({connectPort: $event})"
                             :placeholder="$t('device.connectPortPlaceholder')"
                             :disabled="isConnecting"
                             allow-clear
@@ -166,16 +336,27 @@ defineExpose({
                                 <i-lucide-import />
                             </template>
                         </a-input>
+                        <p v-if="errors.connectPort" id="pair-connectPort-error" role="alert" class="mt-1 text-xs text-red-600">
+                            {{ $t('device.invalidConnectionPort') }}
+                        </p>
                     </div>
 
                     <!-- Pairing Port -->
-                    <div>
+                    <div v-if="!paired">
                         <div class="mb-2 text-sm font-medium">
                             {{ $t('device.pairingPort') }}
                             <span class="text-gray-400 text-xs font-normal">{{ $t('device.pairingPortHint') }}</span>
                         </div>
                         <a-input
-                            v-model="pairingPort"
+                            :model-value="pairingPort"
+                            :max-length="{length: 5, errorOnly: true}"
+                            :error="errors.pairingPort"
+                            :input-attrs="{
+                                'aria-label': $t('device.pairingPort'),
+                                'aria-describedby': errors.pairingPort ? 'pair-pairingPort-error' : undefined,
+                                inputmode: 'numeric',
+                            }"
+                            @update:model-value="fillForm({pairingPort: $event})"
                             :placeholder="$t('device.pairingPortPairPlaceholder')"
                             :disabled="isConnecting"
                             allow-clear
@@ -184,13 +365,24 @@ defineExpose({
                                 <i-lucide-square-arrow-out-up-right />
                             </template>
                         </a-input>
+                        <p v-if="errors.pairingPort" id="pair-pairingPort-error" role="alert" class="mt-1 text-xs text-red-600">
+                            {{ $t('device.invalidPairPort') }}
+                        </p>
                     </div>
 
                     <!-- Pairing Code -->
-                    <div>
+                    <div v-if="!paired">
                         <div class="mb-2 text-sm font-medium">{{ $t('device.pairingCode') }}</div>
                         <a-input
-                            v-model="pairingCode"
+                            :model-value="pairingCode"
+                            :max-length="{length: 6, errorOnly: true}"
+                            :error="errors.pairingCode"
+                            :input-attrs="{
+                                'aria-label': $t('device.pairingCode'),
+                                'aria-describedby': errors.pairingCode ? 'pair-pairingCode-error' : undefined,
+                                inputmode: 'numeric',
+                            }"
+                            @update:model-value="fillForm({pairingCode: $event})"
                             :placeholder="$t('device.pairingCodePairPlaceholder')"
                             :disabled="isConnecting"
                             allow-clear
@@ -199,19 +391,25 @@ defineExpose({
                                 <i-lucide-lock />
                             </template>
                         </a-input>
+                        <p v-if="errors.pairingCode" id="pair-pairingCode-error" role="alert" class="mt-1 text-xs text-red-600">
+                            {{ $t('device.pairingCodePlaceholder') }}
+                        </p>
                     </div>
 
-                    <!-- Connection Status (if connecting) -->
-                    <div v-if="isConnecting" class="bg-blue-50 dark:bg-blue-900/20 p-4 rounded-lg">
-                        <div class="flex items-center gap-2 text-sm">
-                            <i-lucide-loader class="animate-spin text-blue-600" />
-                            <span class="font-medium text-blue-600">{{ $t('device.pairingConnecting') }}</span>
-                        </div>
-                    </div>
+                    <a-button v-if="paired && !isConnecting" type="text" @click="resetPairing">
+                        {{ $t('device.pairAgain') }}
+                    </a-button>
                 </div>
 
                 <!-- Right: Instructions and Warnings -->
-                <div class="right-panel flex-grow space-y-4">
+                <div class="right-panel min-w-0 flex-1 space-y-4">
+                    <DeviceConnectionHelp
+                        v-if="issue"
+                        :issue="issue === 'missing' ? 'connect' : issue"
+                        :target="helpTarget"
+                        expanded
+                    />
+                    <WirelessGuide />
                     <!-- Instructions -->
                     <div class="p-4 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
                         <div class="text-sm text-blue-800 dark:text-blue-200">
@@ -252,4 +450,21 @@ defineExpose({
     </a-modal>
 </template>
 
-<style scoped lang="less"></style>
+<style lang="less">
+.pairing-dialog {
+    &.arco-modal {
+        display: inline-flex;
+        flex-direction: column;
+        max-height: calc(100vh - 32px);
+    }
+    .arco-modal-header,
+    .arco-modal-footer {
+        flex: none;
+    }
+    button:focus-visible,
+    .arco-input-wrapper:focus-within {
+        outline: 2px solid var(--color-primary);
+        outline-offset: 2px;
+    }
+}
+</style>

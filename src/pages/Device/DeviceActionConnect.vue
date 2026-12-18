@@ -2,26 +2,18 @@
 import {DeviceRecord, EnumDeviceStatus} from '../../types/Device'
 import {Dialog} from '../../lib/dialog'
 import {t} from '../../lang'
-import {parseIPPort} from '../../lib/linkandroid'
 
 const props = defineProps<{
     device: DeviceRecord
 }>()
-const doConnect = async () => {
+const emit = defineEmits<{connect: []}>()
+const doConnect = () => {
     if (props.device.status !== EnumDeviceStatus.DISCONNECTED) {
         Dialog.tipError(t('device.statusAbnormal'))
         return
     }
-    Dialog.loadingOn(t('device.connecting'))
-    try {
-        const {ip, port} = parseIPPort(props.device.id)
-        await window.$mapi.adb.connect(ip, port)
-        Dialog.tipSuccess(t('device.connectSuccess'))
-    } catch (e) {
-        Dialog.tipError(t('device.connectFailed'))
-    } finally {
-        Dialog.loadingOff()
-    }
+    // 由设备页持有连接过程，菜单收起或卡片重排后仍可针对原地址重试。
+    emit('connect')
 }
 </script>
 

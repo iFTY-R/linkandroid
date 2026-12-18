@@ -1,0 +1,15 @@
+export default {
+    'device.wifi.guide': 'How do I connect over Wi-Fi?',
+    'device.wifi.network': 'Turn on Wi-Fi on the phone and connect the phone and computer to the same local network.',
+    'device.wifi.pair': 'On Android 11 or later, enable Wireless debugging in Developer options. Choose Connect Device → QR Code Pairing or Pairing Code Pairing on the computer.',
+    'device.wifi.usb': 'On Android 5–10 and Android 11 or later, connect a USB data cable, enable USB debugging and approve the computer on the phone. Choose Add as Network Device on the USB device card. Keep the cable connected until the wireless device is online.',
+    'device.wifi.retryUsb': 'Last USB status for {id} was {state}. Check Wi-Fi and the local network, then retry or authorize USB and add the device again.',
+    'device.wifi.retryWifi': 'Last Wi-Fi status for {id} was {state}. Check Wi-Fi and the local network. Refresh and reconnect before closing the network port again.',
+    'device.wifi.unknown': 'unconfirmed',
+    'device.wifi.noUsb': 'Connect the USB data cable, enable USB debugging and approve this computer. Turn on Wi-Fi and connect both devices to the same local network.',
+    'discovery.label': 'Discover saved devices over Wi-Fi',
+    'discovery.tip': 'Select a phone in Connect Network Device to fill in its address, then connect manually.',
+    'discovery.searching': 'Checking for saved devices…',
+    'discovery.empty': 'No matches. Check that both devices share a network and wireless debugging is on.',
+    'discovery.failed': 'Discovery failed. Retrying shortly. You can also enter the address manually.',
+}
