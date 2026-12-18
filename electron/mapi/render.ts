@@ -17,6 +17,7 @@ import misc from './misc/render'
 import adb from './adb/render'
 import tray from './tray/render'
 import scrcpy from './scrcpy/render'
+import bluetooth from './bluetooth/render'
 import serve from './serve/render'
 import power from './power/render'
 import task from './task/render'
@@ -48,6 +49,7 @@ export const MAPI = {
                 adb,
                 tray,
                 scrcpy,
+                bluetooth,
                 serve,
                 power,
                 task,
