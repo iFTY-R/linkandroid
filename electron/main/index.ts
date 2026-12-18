@@ -15,7 +15,10 @@ import {icnsLogoPath, icoLogoPath, logoPath} from '../config/icon'
 import {ConfigLang} from '../config/lang'
 import {ConfigMenu} from '../config/menu'
 import {ConfigTray} from '../config/tray'
-import {WindowConfig} from '../config/window'
+import {ConfigMain} from '../mapi/config/main'
+import {bindDesktopWindow, desktopWindowOptions} from './desktopWindow'
+import {bindMirrorHosts} from './mirrorHost'
+import {bindMirrorToolbar} from './mirrorToolbar'
 import {Diagnostics} from '../lib/diagnostics'
 import {DevToolsManager} from '../lib/devtools'
 import {isMac, isPackaged} from '../lib/env'
@@ -163,6 +166,7 @@ async function createWindow() {
         })
         rendererLoadPath(AppRuntime.splashWindow, 'splash.html')
     }
+    const settings = await ConfigMain.all()
     AppRuntime.mainWindow = new BrowserWindow({
         show: true,
         title: AppConfig.title,
@@ -170,11 +174,7 @@ async function createWindow() {
         frame: false,
         transparent: false,
         hasShadow: true,
-        center: true,
-        minWidth: WindowConfig.initWidth,
-        minHeight: WindowConfig.initHeight,
-        width: WindowConfig.initWidth,
-        height: WindowConfig.initHeight,
+        ...desktopWindowOptions(settings),
         backgroundColor: await AppsMain.defaultDarkModeBackgroundColor(),
         titleBarStyle: 'hidden',
         trafficLightPosition: {x: 10, y: 11},
@@ -192,6 +192,11 @@ async function createWindow() {
         },
     })
 
+    bindDesktopWindow(AppRuntime.mainWindow, settings)
+    if (process.platform === 'win32') {
+        bindMirrorHosts(AppRuntime.mainWindow)
+        bindMirrorToolbar(AppRuntime.mainWindow)
+    }
     AppRuntime.mainWindow.on('closed', () => {
         AppRuntime.mainWindow = null
     })

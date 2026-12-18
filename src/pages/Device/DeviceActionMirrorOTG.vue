@@ -16,7 +16,7 @@ const doMirror = async () => {
         Dialog.tipError(t('device.notConnected'))
         return
     }
-    Dialog.loadingOn(t('device.enteringOTG'))
+    const loadingTip = Dialog.loadingOn(t('device.enteringOTG'))
     const args = ['--otg', '--always-on-top']
     try {
         mirrorController.value = await $mapi.scrcpy.mirror(props.device.id, {
@@ -28,7 +28,7 @@ const doMirror = async () => {
     } catch (error) {
         Dialog.tipError(mapError(error))
     } finally {
-        Dialog.loadingOff()
+        loadingTip.close()
     }
 }
 </script>

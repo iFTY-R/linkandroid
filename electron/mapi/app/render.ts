@@ -115,6 +115,10 @@ const setClipboardImage = (image: string) => {
     return ipcRenderer.invoke('app:setClipboardImage', image)
 }
 
+const saveScreenshot = (path: string, base64: string): Promise<void> => {
+    return ipcRenderer.invoke('app:saveScreenshot', path, base64)
+}
+
 const toast = (msg: string, option?: any) => {
     return ipcRenderer.invoke('app:toast', msg, option)
 }
@@ -176,7 +180,9 @@ export const AppsRender = {
     getClipboardText,
     setClipboardText,
     getClipboardImage,
+    readDeviceClipboard: () => ipcRenderer.invoke('app:readDeviceClipboard'),
     setClipboardImage,
+    saveScreenshot,
     toast,
     setupList,
     setupOpen,

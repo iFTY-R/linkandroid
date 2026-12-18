@@ -7,28 +7,37 @@ import {DeviceRecord, EnumDeviceStatus} from '../../types/Device'
 
 const props = defineProps<{
     device: DeviceRecord
+    isCurrentDevice: (device: DeviceRecord) => boolean
 }>()
 
-// 手机分辨率可能被其他工具通过 `wm size/density` 修改并持久化，这里提供一键恢复
+// 菜单收起会卸载选项，因此用所属设备卡片的生命周期校验目标。
 const doReset = async () => {
-    if (props.device.status !== EnumDeviceStatus.CONNECTED) {
+    const device = props.device
+    const id = device.id
+    const isCurrent = () => props.isCurrentDevice(device) && device.id === id
+    const canReset = () => isCurrent() && device.status === EnumDeviceStatus.CONNECTED
+    if (!canReset()) {
         Dialog.tipError(t('device.notConnected'))
         return
     }
     try {
-        const wmSize = await $mapi.adb.shell(props.device.id, 'wm size')
-        const wmDensity = await $mapi.adb.shell(props.device.id, 'wm density')
+        const wmSize = await $mapi.adb.shell(id, 'wm size')
+        if (!canReset()) return
+        const wmDensity = await $mapi.adb.shell(id, 'wm density')
+        if (!canReset()) return
         const {overridden, detail} = parseDisplayOverride(wmSize, wmDensity)
         if (!overridden) {
             Dialog.tipSuccess(t('device.displayResetNone'))
             return
         }
-        await Dialog.confirm(t('device.displayResetConfirm', {detail}))
-        await $mapi.adb.shell(props.device.id, 'wm size reset')
-        await $mapi.adb.shell(props.device.id, 'wm density reset')
-        Dialog.tipSuccess(t('device.displayResetSuccess'))
+        if (!(await Dialog.confirm(t('device.displayResetConfirm', {id, detail})))) return
+        if (!canReset()) return
+        await $mapi.adb.shell(id, 'wm size reset')
+        if (!canReset()) return
+        await $mapi.adb.shell(id, 'wm density reset')
+        if (canReset()) Dialog.tipSuccess(t('device.displayResetSuccess'))
     } catch (error) {
-        Dialog.tipError(mapError(error))
+        if (isCurrent()) Dialog.tipError(mapError(error))
     }
 }
 </script>

@@ -1,7 +1,8 @@
 import {app, BrowserWindow, clipboard, ClipboardItem, ipcMain, nativeImage, nativeTheme, screen, shell} from 'electron'
 import {execSync} from 'node:child_process'
-import {existsSync} from 'node:fs'
-import {resolve} from 'node:path'
+import {randomUUID} from 'node:crypto'
+import {existsSync, promises as fs} from 'node:fs'
+import {dirname, join, resolve} from 'node:path'
 import {AppConfig} from '../../../src/config'
 import {CommonConfig} from '../../config/common'
 import {t} from '../../config/lang'
@@ -15,6 +16,8 @@ import {Events} from '../event/main'
 import {Files} from '../file/main'
 import Apps from './index'
 import {AppPosition} from './lib/position'
+import {decodeScreenshot} from './lib/screenshot'
+import {readDeviceClipboard} from './lib/deviceClipboard'
 import {makeLoading} from './loading'
 import {SetupMain} from './setup'
 import {makeToast} from './toast'
@@ -156,7 +159,14 @@ const windowOpen = async (
         [key: string]: any
     },
 ) => {
-    name = name || 'main'
+    if (!name || name === 'main') {
+        const main = AppRuntime.mainWindow
+        if (!main || main.isDestroyed()) return
+        if (main.isMinimized()) main.restore()
+        main.show()
+        main.focus()
+        return
+    }
     return Page.open(name, option)
 }
 
@@ -207,6 +217,8 @@ ipcMain.handle('app:setClipboardText', (event, text: string) => {
     return setClipboardText(text)
 })
 
+ipcMain.handle('app:readDeviceClipboard', readDeviceClipboard)
+
 const getClipboardImage = async () => {
     const items = await clipboard.read()
     for (const item of items) {
@@ -228,13 +240,41 @@ ipcMain.handle('app:getClipboardImage', (event) => {
 })
 
 const setClipboardImage = (image: string) => {
-    const img = nativeImage.createFromDataURL(image)
+    const prefix = 'data:image/png;base64,'
+    const img = image.startsWith(prefix)
+        ? decodeScreenshot(image.slice(prefix.length)).image
+        : nativeImage.createFromDataURL(image)
+    if (img.isEmpty()) throw new Error('Invalid clipboard image')
     const png = new Uint8Array(img.toPNG())
+    if (!png.length) throw new Error('Failed to encode clipboard image')
     return clipboard.write([new ClipboardItem({'image/png': new Blob([png], {type: 'image/png'})})])
 }
 
 ipcMain.handle('app:setClipboardImage', (event, image: string) => {
     return setClipboardImage(image)
+})
+
+/** 在目标目录独占创建临时文件，写入和关闭成功后再替换用户选中的文件。 */
+const saveScreenshot = async (path: string, base64: string): Promise<void> => {
+    const {png} = decodeScreenshot(base64)
+    const temporary = join(dirname(path), `.linkandroid-${randomUUID()}.part`)
+    const handle = await fs.open(temporary, 'wx')
+    try {
+        try {
+            await handle.writeFile(png)
+            await handle.sync()
+        } finally {
+            await handle.close()
+        }
+        await fs.rename(temporary, path)
+    } catch (error) {
+        await fs.rm(temporary, {force: true})
+        throw error
+    }
+}
+
+ipcMain.handle('app:saveScreenshot', (event, path: string, base64: string) => {
+    return saveScreenshot(path, base64)
 })
 
 const isDarkMode = () => {
@@ -264,6 +304,23 @@ const defaultDarkModeBackgroundColor = async () => {
         return '#17171A'
     }
     return '#FFFFFF'
+}
+
+// 显示器拔插常连续触发多个指标事件，待工作区稳定后再通知主屏窗口重新限位。
+if (process.platform === 'win32') {
+    app.whenReady().then(() => {
+        let timer: ReturnType<typeof setTimeout>
+        const updateDisplays = () => {
+            clearTimeout(timer)
+            timer = setTimeout(() => {
+                if (AppRuntime.mainWindow && !AppRuntime.mainWindow.isDestroyed()) {
+                    Events.broadcast('MirrorDisplayChange', {}, {pages: ['main']})
+                }
+            }, 350)
+        }
+        screen.on('display-removed', updateDisplays)
+        screen.on('display-metrics-changed', updateDisplays)
+    })
 }
 
 nativeTheme.on('updated', () => {
@@ -497,6 +554,7 @@ export const AppsMain = {
     setClipboardText,
     getClipboardImage,
     setClipboardImage,
+    saveScreenshot,
     getCurrentScreenDisplay,
     calcPositionInCurrentDisplay,
     toast,

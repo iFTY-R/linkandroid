@@ -2,11 +2,22 @@ import {Adb} from '@devicefarmer/adbkit'
 import Client from '@devicefarmer/adbkit/dist/src/adb/client'
 import dayjs from 'dayjs'
 import {ipcRenderer} from 'electron'
-import fs from 'node:fs'
+import {buffer} from 'node:stream/consumers'
 import {resolveAdbBin} from '../../lib/env'
 import {FileUtil} from '../../lib/util'
 import {Apps} from '../app'
+import {validateScreenshot} from '../app/lib/screenshot'
 import Record from './record'
+import {downloadFile, type TransferOptions} from './download'
+import {deviceFileError} from './fileError'
+import {openUploadedFileOnDevice} from './openUploadedFile'
+import {quoteDevicePath, uploadFile} from './upload'
+import {runFileOperation, type FileOperation, type FileOperationOptions} from './fileOperation'
+import {previewFile} from './preview'
+import {checkBackupDirectory, readBackupSerial, removeBackupEntry, scanBackupDirectory} from './backup'
+import type {BackupEntry} from '../../../src/types/Backup'
+import {startPair} from './pair'
+import {tailscaleDevices} from './tailscale'
 
 let client = null
 let activeScannerCallbackId: string | null = null
@@ -46,6 +57,7 @@ const spawnShell = async (
         stderr?: (data: string, process: any) => void
         success?: (process: any) => void
         error?: (msg: string, exitCode: number, process: any) => void
+        successExitCodes?: number[]
     } | null,
     deviceId?: string,
 ) => {
@@ -98,18 +110,11 @@ const usb = async (id) => {
     return (await getClient()).getDevice(id).usb()
 }
 
-const screencap = async (deviceId: string) => {
-    let fileStream = null
-    try {
-        const device = (await getClient()).getDevice(deviceId)
-        fileStream = await device.screencap()
-    } catch (error) {
-        return null
-    }
-    if (!fileStream) {
-        return null
-    }
-    return await FileUtil.streamToBase64(fileStream)
+const screencap = async (deviceId: string): Promise<string> => {
+    const device = (await getClient()).getDevice(deviceId)
+    const png = await buffer(await device.screencap())
+    validateScreenshot(png)
+    return png.toString('base64')
 }
 
 // Device screen recording lives in ./record: it picks the AOSP screenrecord
@@ -136,6 +141,10 @@ const watch = async (callback: Function) => {
     const tracker = await (await getClient()).trackDevices()
     tracker.on('add', async (device) => {
         callback('add', device)
+    })
+    // 同一序列号从 unauthorized 变成 device 时 adbkit 仅报告 change。
+    tracker.on('change', (device) => {
+        callback('change', device)
     })
     tracker.on('remove', (device) => {
         callback('remove', device)
@@ -169,81 +178,123 @@ const fileList = async (id: string, filePath: string) => {
     }
 }
 
-/** Transfer progress percent, null when the total size is unknown. */
-const transferPercent = (transferred: number, total: number): number | null => {
-    if (!total || total <= 0) return null
-    return Math.max(0, Math.min(100, Math.round((transferred / total) * 100)))
-}
-
-const filePush = async (
-    id: string,
-    localPath: string,
-    devicePath: string,
-    options: {
-        progress: Function | null
-    } = null,
-) => {
-    const {progress} = options || {}
-    let total = 0
-    try {
-        total = fs.statSync(localPath).size
-    } catch {
-        // local size unknown — progress stays indeterminate
+// 一次检查覆盖当前目录和所有子项。用 NUL 分隔带状态的名称，截断时回退到权限位。
+const fileRestrictions = async (id: string, folder: string) => {
+    if (!folder.startsWith('/') || folder.includes('\0')) return null
+    const result = await shell(
+        id,
+        `
+        dir=${quoteDevicePath(folder)}
+        [ -d "$dir" ] || { printf unavailable; exit 1; }
+        cd "$dir" 2>/dev/null || { printf denied; exit 1; }
+        [ -r . ] && [ -x . ] || { printf denied; exit 1; }
+        if [ -w . ]; then printf 'ready\\000'; else printf 'readonly\\000'; fi
+        for item in ./* ./.[!.]* ./..?*; do
+            [ -e "$item" ] || [ -L "$item" ] || continue
+            if [ ! -r "$item" ] || { [ -d "$item" ] && [ ! -x "$item" ]; }; then
+                printf 'D%s\\000' "\${item#./}"
+            elif [ ! -w "$item" ]; then
+                printf 'R%s\\000' "\${item#./}"
+            fi
+        done
+        printf done
+    `,
+    )
+    const status = result.trim()
+    if (status === 'denied' || status === 'unavailable') return status
+    const fields = result.split('\0')
+    const header = fields.shift()
+    if ((header !== 'ready' && header !== 'readonly') || fields.pop() !== 'done') return null
+    const restricted: string[] = []
+    const readOnly: string[] = []
+    for (const field of fields) {
+        if (!/^[DR][\s\S]/.test(field)) return null
+        if (field[0] === 'D') restricted.push(field.slice(1))
+        else readOnly.push(field.slice(1))
     }
-    const transfer = await (await getClient()).getDevice(id).push(localPath, devicePath)
-    return new Promise((resolve, reject) => {
-        transfer.on('progress', (stats: any) => {
-            const bytesTransferred = stats?.bytesTransferred || 0
-            progress?.({bytesTransferred, percent: transferPercent(bytesTransferred, total)})
-        })
-        transfer.on('end', () => {
-            resolve({
-                localPath,
-                devicePath,
-            })
-        })
-        transfer.on('error', (err) => {
-            reject(err)
-        })
-    })
+    return {restricted, readOnly, folderReadOnly: header === 'readonly'}
 }
 
-const filePull = async (
-    id: string,
-    devicePath: string,
-    localPath: string,
-    option: {
-        progress: Function | null
-    } = null,
-) => {
-    const {progress} = option || {}
+// 仅创建当前层。已存在的普通目录交给传输中心询问，拒绝同名链接和文件。
+const createUploadFolder = async (id: string, path: string) => {
+    if (
+        !path.startsWith('/') ||
+        /[\0\r\n]/.test(path) ||
+        path
+            .slice(1)
+            .split('/')
+            .some((part) => !part || part === '.' || part === '..')
+    )
+        throw new Error('UploadInvalidTarget')
+    const result = (
+        await shell(
+            id,
+            `
+        target=${quoteDevicePath(path)}
+        if [ -L "$target" ]; then printf invalid
+        elif [ -d "$target" ]; then printf exists
+        elif [ -e "$target" ]; then printf invalid
+        elif mkdir "$target" 2>&1; then printf created
+        fi
+    `,
+        )
+    ).trim()
+    if (result === 'created' || result === 'exists') return result
+    throw new Error(deviceFileError(result) || (result === 'invalid' ? 'UploadInvalidTarget' : 'FileOperationFailed'))
+}
+
+const filePush = async (id: string, localPath: string, devicePath: string, options?: TransferOptions | null) => {
     const device = (await getClient()).getDevice(id)
-    let total = 0
-    try {
-        total = (await device.stat(devicePath)).size || 0
-    } catch {
-        // device side size unknown — progress stays indeterminate
-    }
-    const transfer = await device.pull(devicePath)
-    transfer.on('progress', (stats: any) => {
-        const bytesTransferred = stats?.bytesTransferred || 0
-        progress?.({bytesTransferred, percent: transferPercent(bytesTransferred, total)})
-    })
-    return new Promise((resolve, reject) => {
-        transfer.on('end', () => {
-            // console.log('filePull.end')
-            resolve({
-                devicePath,
-                localPath,
-            })
-        })
-        transfer.on('error', (err) => {
-            // console.log('filePull.error', err)
-            reject(err)
-        })
-        transfer.pipe(fs.createWriteStream(localPath))
-    })
+    return uploadFile(device, localPath, devicePath, (command) => shell(id, command), options)
 }
+
+const filePull = async (id: string, devicePath: string, localPath: string, option?: TransferOptions | null) => {
+    const device = (await getClient()).getDevice(id)
+    return downloadFile(device, devicePath, localPath, option)
+}
+
+// 只读链接本身，保留相对路径与首尾空格。成功标记用于区分设备端错误文本。
+const fileLinkTarget = async (id: string, path: string) => {
+    if (!path.startsWith('/') || path.includes('\0')) throw new Error('InvalidPath')
+    const output = await shell(id, `readlink ${quoteDevicePath(path)} && echo link-read`)
+    const suffix = /\r?\nlink-read\r?\n$/
+    if (!suffix.test(output)) throw new Error('LinkReadFailed')
+    return output.replace(suffix, '')
+}
+
+const filePreview = async (id: string, devicePath: string, options: {signal: AbortSignal}) => {
+    const device = (await getClient()).getDevice(id)
+    return previewFile(device, devicePath, options.signal)
+}
+
+const backupSerial = async (id: string) => readBackupSerial((await getClient()).getDevice(id))
+
+const backupCheck = async (id: string, source: string) => checkBackupDirectory((await getClient()).getDevice(id), source)
+
+const backupScan = async (id: string, source: string, signal: AbortSignal) =>
+    scanBackupDirectory((await getClient()).getDevice(id), source, signal)
+
+const backupRemove = async (
+    id: string,
+    serial: string,
+    source: string,
+    entry: BackupEntry,
+    runId: string,
+    signal: AbortSignal,
+) => {
+    if (typeof id !== 'string' || !id.trim() || /[\x00-\x1f]/.test(id)) throw new Error('BackupIdentityMismatch')
+    return removeBackupEntry((await getClient()).getDevice(id), serial, source, entry, runId, signal)
+}
+
+const fileOperation = (
+    id: string,
+    operation: FileOperation,
+    source: string,
+    target: string,
+    options?: FileOperationOptions,
+) => runFileOperation((command) => shell(id, command), operation, source, target, options)
+
+const openUploadedFile = (id: string, path: string) => openUploadedFileOnDevice((command) => shell(id, command), path)
 
 const fileDelete = async (id: string, devicePath: string) => {
     await adbShell(['-s', id, 'shell', 'rm', '-rf', `${devicePath}`])
@@ -277,77 +328,35 @@ const pair = async (
         error?: (msg: string) => void
     },
 ) => {
-    const controller = await spawnShell(['pair', `${host}`, `${pairingCode}`], {
-        stdout: (data, process) => {
-            // Check if pairing succeeded
-            if (data.includes('Successfully paired')) {
-                option?.success?.({message: data})
-            }
-        },
-        stderr: (data, process) => {
-            // ADB sometimes outputs success messages to stderr
-            if (data.includes('Successfully paired')) {
-                option?.success?.({message: data})
-            } else if (data.includes('failed') || data.includes('error')) {
-                option?.error?.(data)
-            }
-        },
-        success: (process) => {
-            // Process completed successfully
-        },
-        error: (msg, exitCode, process) => {
-            option?.error?.(msg)
-        },
-    })
-
-    return controller
+    return startPair(await getBinPath(), host, pairingCode, option)
 }
 
 const scannerConnect = async (
-    password: string,
+    code: string,
     onStatus?: (status: string, error?: string) => void,
     serviceName?: string,
 ) => {
-    // 生成唯一的回调 ID
     const callbackId = Math.random().toString(36).substring(2)
     activeScannerCallbackId = callbackId
-
-    console.log('[Render] scannerConnect start, callbackId:', callbackId)
-
-    // 监听状态更新
-    const statusListener = (_event: any, data: {status: string; error?: string}) => {
-        console.log('[Render] Status update received:', data)
+    const channelName = `adb-scanner-status-${callbackId}`
+    const statusListener = (_event: unknown, data: {status: string; error?: string}) => {
         try {
-            if (onStatus) {
-                onStatus(data.status, data.error)
-            }
-        } catch (error) {
-            console.error('[Render] Status callback failed:', error)
+            onStatus?.(data.status, data.error)
+        } catch {
+            console.error('[Render] adb scanner STATUS_CALLBACK_FAILED')
         }
     }
-
-    const channelName = `adb-scanner-status-${callbackId}`
     ipcRenderer.on(channelName, statusListener)
-
     try {
-        console.log('[Render] Calling Main process adb:scannerConnect')
-        const result = await ipcRenderer.invoke('adb:scannerConnect', password, callbackId, serviceName)
-        console.log('[Render] Result received:', result)
-
-        // 等待一小段时间确保所有状态消息都已接收
+        const result = await ipcRenderer.invoke('adb:scannerConnect', code, callbackId, serviceName)
+        // 等待已经发送的状态事件到达，再移除本次监听器。
         await new Promise((resolve) => setTimeout(resolve, 100))
-
         return result
-    } catch (error) {
-        console.error('[Render] scannerConnect call failed:', error)
-        throw error
+    } catch {
+        throw new Error('Scanner IPC failed')
     } finally {
-        // 清理监听器
-        console.log('[Render] Cleaning up listener:', channelName)
-        ipcRenderer.removeAllListeners(channelName)
-        if (activeScannerCallbackId === callbackId) {
-            activeScannerCallbackId = null
-        }
+        ipcRenderer.removeListener(channelName, statusListener)
+        if (activeScannerCallbackId === callbackId) activeScannerCallbackId = null
     }
 }
 
@@ -357,6 +366,7 @@ const scannerCancel = async () => {
 }
 
 export default {
+    tailscaleDevices,
     getBinPath,
     spawnShell,
     devices,
@@ -374,8 +384,18 @@ export default {
     version,
     watch,
     fileList,
+    fileRestrictions,
+    fileLinkTarget,
+    fileOperation,
+    openUploadedFile,
+    createUploadFolder,
     filePush,
     filePull,
+    filePreview,
+    backupSerial,
+    backupCheck,
+    backupScan,
+    backupRemove,
     fileDelete,
     listApps,
     info,

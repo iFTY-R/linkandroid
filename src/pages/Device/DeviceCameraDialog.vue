@@ -272,7 +272,6 @@ const doStartCamera = async () => {
         await sleep(600)
     }
     visible.value = false
-    Dialog.loadingOn(t('device.openingCamera'))
 
     const args = buildCameraArgs({
         ...form.value,
@@ -281,6 +280,7 @@ const doStartCamera = async () => {
     let stderrText = ''
     let failed = false
     let controller: any = null
+    const loadingTip = Dialog.loadingOn(t('device.openingCamera'))
     try {
         controller = await $mapi.scrcpy.mirror(deviceId, {
             title: device.value.name as string,
@@ -312,7 +312,7 @@ const doStartCamera = async () => {
     } catch (error) {
         Dialog.tipError(mapError(error))
     } finally {
-        Dialog.loadingOff()
+        loadingTip.close()
     }
 }
 

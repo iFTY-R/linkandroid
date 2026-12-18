@@ -142,6 +142,12 @@ const isAppMirroring = (appPackage_: string) => {
     return appMirrors.value.some((m) => m.package === appPackage_)
 }
 
+const runAppAction = (mirror: AppMirror, action: 'screenshot_copy' | 'screenshot_save' | 'mirror_audio') => {
+    const mirrorId = mirror.controller?.mirrorId
+    if (!device.value || !mirrorId) return
+    void deviceStore.panelAction(device.value, action, 'card', mirrorId)
+}
+
 const doStopMirror = (appPackage_: string) => {
     if (!device.value) return
     deviceStore.stopAppMirror(device.value, appPackage_)
@@ -210,9 +216,28 @@ onUnmounted(() => {
                 <div class="text-xs text-gray-500 mb-1">{{ $t('device.mirrorAppRunning') }}</div>
                 <div v-for="m in appMirrors" :key="m.package" class="flex items-center gap-2 py-1">
                     <i-lucide-cast class="w-4 h-4 text-blue-500" aria-hidden="true" />
-                    <div class="text-sm">{{ m.name }}</div>
-                    <div class="text-xs text-gray-400">{{ m.package }}</div>
-                    <a-button class="ml-auto" @click="doStopMirror(m.package)">
+                    <div class="min-w-0 flex-1">
+                        <div class="text-sm truncate" :title="m.name">{{ m.name }}</div>
+                        <div class="text-xs text-gray-400 truncate" :title="m.package">{{ m.package }}</div>
+                    </div>
+                    <a-button
+                        v-if="m.controller?.audioArgs"
+                        :title="$t('device.audio.title')"
+                        :aria-label="$t('device.audio.title')"
+                        @click="runAppAction(m, 'mirror_audio')"
+                    >
+                        <template #icon><i-lucide-volume-2 /></template>
+                    </a-button>
+                    <a-button
+                        v-for="action in (['screenshot_copy', 'screenshot_save'] as const)"
+                        :key="action"
+                        :disabled="!m.controller?.captureFrame || !m.controller.mirrorId || device?.runtime?.connection?.capturing"
+                        :title="m.controller?.captureFrame ? m.name : $t('device.captureAppUnavailable')"
+                        @click="runAppAction(m, action)"
+                    >
+                        {{ $t(action === 'screenshot_copy' ? 'device.captureAppCopy' : 'device.captureAppSave') }}
+                    </a-button>
+                    <a-button @click="doStopMirror(m.package)">
                         {{ $t('device.mirrorAppStop') }}
                     </a-button>
                 </div>

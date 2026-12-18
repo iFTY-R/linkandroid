@@ -89,6 +89,8 @@ const spawnShell = async (
         successExitCodes?: number[]
     } | null = null,
 ): Promise<{
+    pid: number | undefined
+    started: number
     stop: () => void
     send: (data: any) => void
     result: () => Promise<string>
@@ -121,6 +123,7 @@ const spawnShell = async (
             outputEncoding: option['outputEncoding'],
         },
     })
+    const started = Date.now()
     const spawnProcess = spawn(commandEntry, args, {
         env: {...process.env, ...option.env},
         cwd: option['cwd'],
@@ -179,6 +182,8 @@ const spawnShell = async (
         end = true
     })
     return {
+        pid: spawnProcess.pid,
+        started,
         stop: () => {
             Log.info('App.spawnShell.stop')
             if (end) {
@@ -219,7 +224,8 @@ const spawnShell = async (
             spawnProcess.stdin.write(data)
         },
         result: async (): Promise<string> => {
-            if (end) {
+            // 显式指定退出码的调用即使进程先退出，也必须走同一套失败判断。
+            if (end && (isSuccess || !option.successExitCodes)) {
                 return stdoutList.join('') + stderrList.join('')
             }
             return new Promise((resolve, reject) => {
