@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, onMounted, onUnmounted, ref} from 'vue'
+import {computed, nextTick, onMounted, onUnmounted, ref, shallowRef} from 'vue'
 import ListerTop from '../components/common/ListerTop.vue'
 import PageHeader from '../components/PageHeader.vue'
 import {t} from '../lang'
@@ -9,7 +9,7 @@ import {TimeUtil} from '../lib/util'
 import {useDeviceStore} from '../store/modules/device'
 
 import {testActionSet, testActionUnset} from '../utils/test'
-import TaskEditorDialog from './Task/TaskEditorDialog.vue'
+import type TaskEditorDialog from './Task/TaskEditorDialog.vue'
 import TaskRunDialog from './Task/TaskRunDialog.vue'
 import TaskRunLogDialog from './Task/TaskRunLogDialog.vue'
 import TaskHistoryDialog from './Task/TaskHistoryDialog.vue'
@@ -41,7 +41,10 @@ const searchKeywords = ref('')
 const taskSummary = computed(() => (records.value.length ? t('task.summary', {count: records.value.length}) : ''))
 
 
-const editorDialog = ref<InstanceType<typeof TaskEditorDialog> | null>(null)
+const editorComponent = shallowRef<typeof TaskEditorDialog>()
+const editorDialog = shallowRef<InstanceType<typeof TaskEditorDialog> | null>(null)
+let editorRequest = 0
+let disposed = false
 const runDialog = ref<InstanceType<typeof TaskRunDialog> | null>(null)
 const runLogDialog = ref<InstanceType<typeof TaskRunLogDialog> | null>(null)
 const historyDialog = ref<InstanceType<typeof TaskHistoryDialog> | null>(null)
@@ -129,15 +132,25 @@ const doRefresh = async () => {
     }
 }
 
-
-
-const doAdd = () => {
-    editorDialog.value?.show()
+/** 首次操作再加载编辑器。等待挂载期间连续点击时只执行最后一次操作。 */
+async function openEditor(open: (editor: InstanceType<typeof TaskEditorDialog>) => void) {
+    const request = ++editorRequest
+    try {
+        if (!editorComponent.value) {
+            const module = await import('./Task/TaskEditorDialog.vue')
+            if (request !== editorRequest) return
+            editorComponent.value = module.default
+        }
+        if (!editorDialog.value) await nextTick()
+        if (request === editorRequest && editorDialog.value) open(editorDialog.value)
+    } catch (error) {
+        if (request === editorRequest) Dialog.tipError(mapError(error))
+    }
 }
 
-const doEdit = (record: TaskRecord) => {
-    editorDialog.value?.show(record)
-}
+const doAdd = () => openEditor((editor) => editor.show())
+const doEdit = (record: TaskRecord) => openEditor((editor) => editor.show(record))
+const doCopy = (record: TaskRecord) => openEditor((editor) => editor.copy(record))
 
 const doShowHistory = (record: TaskRecord) => {
     if (!record.uuid) return
@@ -149,10 +162,6 @@ const doShowHistory = (record: TaskRecord) => {
 
 const onHistoryRestored = async () => {
     await loadData()
-}
-
-const doCopy = async (record: TaskRecord) => {
-    editorDialog.value?.copy(record)
 }
 
 const doImport = async () => {
@@ -298,12 +307,13 @@ const doTestResetToManual = async () => {
 
 onMounted(async () => {
     await loadData()
+    if (disposed) return
     
     testActionSet('task.refresh', () => doRefresh())
     testActionSet('task.latestRuns', () => runMap.value)
     testActionSet('task.add', () => doAdd())
     testActionSet('task.copy', () => {
-        if (records.value.length > 0) doCopy(records.value[0])
+        if (records.value.length > 0) return doCopy(records.value[0])
     })
     testActionSet('task.exportTo', (payload: {id: number; path: string}) => transfer.exportTo(payload.id, payload.path))
     testActionSet('task.exportAllTo', (dir: string) => transfer.exportAllTo(dir))
@@ -322,11 +332,11 @@ onMounted(async () => {
         return true
     })
     testActionSet('task.edit', () => {
-        if (records.value.length > 0) doEdit(records.value[0])
+        if (records.value.length > 0) return doEdit(records.value[0])
     })
     testActionSet('task.editById', (id: number) => {
         const record = records.value.find((item) => item.id === Number(id))
-        if (record) doEdit(record)
+        if (record) return doEdit(record)
     })
     testActionSet('task.delete', () => {
         if (records.value.length > 0) doTestDelete(records.value[0])
@@ -340,6 +350,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+    disposed = true
+    editorRequest++
     testActionUnset('task.refresh')
     testActionUnset('task.latestRuns')
     testActionUnset('task.add')
@@ -559,7 +571,7 @@ onUnmounted(() => {
             </div>
         </div>
     </div>
-    <TaskEditorDialog ref="editorDialog" @update="refreshAll" />
+    <component :is="editorComponent" v-if="editorComponent" ref="editorDialog" @update="refreshAll" />
     <TaskRunDialog ref="runDialog" />
     <TaskRunLogDialog ref="runLogDialog" @done="refreshAll" />
     <TaskHistoryDialog ref="historyDialog" @restored="onHistoryRestored" @read="loadData" />

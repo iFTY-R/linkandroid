@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, nextTick, ref} from 'vue'
+import {computed, nextTick, onBeforeUnmount, ref, shallowRef} from 'vue'
 import {t} from '../../lang'
 import {Dialog} from '../../lib/dialog'
 import {mapError} from '../../lib/error'
@@ -9,7 +9,7 @@ import CodeEditor from '../../components/common/CodeEditor.vue'
 import LogPanel from '../../components/common/LogPanel.vue'
 
 import TaskDevicePreviewPanel from './TaskDevicePreviewPanel.vue'
-import TaskDocPanel from './TaskDocPanel.vue'
+import type TaskDocPanel from './TaskDocPanel.vue'
 import TaskRunDeviceSelectDialog, {type RunDeviceConfig} from './TaskRunDeviceSelectDialog.vue'
 import TaskDepsDialog from './TaskDepsDialog.vue'
 import TaskFilesPanel from './TaskFilesPanel.vue'
@@ -104,6 +104,29 @@ const runDeviceConfig = ref<RunDeviceConfig>({
     autoRepair: true,
 })
 const rightTab = ref<'preview' | 'docs'>('preview')
+const docComponent = shallowRef<typeof TaskDocPanel>()
+const loadingDocs = ref(false)
+onBeforeUnmount(() => {
+    loadingDocs.value = false
+})
+
+/** 手册首次打开才加载和解析，往返预览时保留目录折叠状态与阅读位置。 */
+async function showDocs() {
+    rightTab.value = 'docs'
+    if (docComponent.value || loadingDocs.value) return
+    loadingDocs.value = true
+    try {
+        const module = await import('./TaskDocPanel.vue')
+        if (loadingDocs.value && rightTab.value === 'docs') docComponent.value = module.default
+    } catch (error) {
+        if (loadingDocs.value && visible.value && rightTab.value === 'docs') {
+            rightTab.value = 'preview'
+            Dialog.tipError(mapError(error))
+        }
+    } finally {
+        loadingDocs.value = false
+    }
+}
 
 const deviceOptions = computed(() => {
     return deviceStore.records
@@ -693,7 +716,10 @@ const close = async (force = false) => {
     const task = formData.value
     try {
         if (!force && files.hasDirty.value && !(await Dialog.confirm(t('task.file.unsavedCloseConfirm')))) return
-        if (formData.value === task) visible.value = false
+        if (formData.value === task) {
+            visible.value = false
+            if (loadingDocs.value) rightTab.value = 'preview'
+        }
     } catch (e) {
         Dialog.tipError(mapError(e))
     }
@@ -919,7 +945,7 @@ defineExpose({
                                         ? 'text-blue-600 dark:text-blue-400 border-b-2 border-blue-500'
                                         : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300'
                                 "
-                                @click="rightTab = 'docs'"
+                                @click="showDocs"
                             >
                                 <i-lucide-book-open class="text-sm" />
                                 {{ $t('task.devDoc') }}
@@ -935,7 +961,10 @@ defineExpose({
                             </div>
                             
                             <div v-show="rightTab === 'docs'" class="h-full">
-                                <TaskDocPanel />
+                                <component :is="docComponent" v-if="docComponent" />
+                                <div v-else-if="loadingDocs" class="flex h-full items-center justify-center">
+                                    <a-spin />
+                                </div>
                             </div>
                         </div>
                     </div>
