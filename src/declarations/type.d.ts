@@ -558,6 +558,7 @@ type DefsMapi = {
         spawnShell: (
             args: string[],
             option?: {
+                outputEncoding?: 'utf8' | 'cp936'
                 stdout?: Function | null
                 stderr?: Function | null
                 success?: Function | null

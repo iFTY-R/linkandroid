@@ -10,7 +10,8 @@ let probe: Promise<ScrcpyCapabilities | null> | undefined
 
 /** 限制帮助命令的等待时间，探测异常时仍允许按客户端默认参数投屏。 */
 async function inspectClient(): Promise<ScrcpyCapabilities> {
-    const controller = await window.$mapi.scrcpy.spawnShell(['--help'])
+    // scrcpy 的帮助文本使用 UTF-8，避免在 Windows 渲染进程的管道回调里动态加载 CP936 编码表。
+    const controller = await window.$mapi.scrcpy.spawnShell(['--help'], {outputEncoding: 'utf8'})
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
         const timeout = new Promise<never>((_, reject) => {
