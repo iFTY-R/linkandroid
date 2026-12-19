@@ -17,11 +17,28 @@ import IconPackage from '~icons/lucide/package'
 import IconSettings from '~icons/lucide/settings'
 import IconUser from '~icons/lucide/user'
 
-const activeTab = ref('basic')
 const router = useRouter()
+const activeTab = ref(router.currentRoute.value.query.section === 'shortcut' ? 'shortcut' : 'basic')
+// 缓存范围只覆盖本次设置页。再次切换页签保留输入，退出设置时释放订阅和预览。
+const visited = ref(new Set([activeTab.value]))
 const scrollArea = ref<HTMLElement>()
 // 各页签共用右侧滚动区，切换后从标题开始，避免沿用上一页的滚动位置。
-watch(activeTab, () => scrollArea.value?.scrollTo(0, 0), {flush: 'post'})
+watch(activeTab, (key) => {
+    visited.value.add(key)
+    scrollArea.value?.scrollTo(0, 0)
+})
+
+// 处理从其他窗口或当前页面再次直达快捷键、连接设置的情况。
+async function openSection(section: unknown) {
+    if (section === 'shortcut') activeTab.value = 'shortcut'
+    if (section !== 'connection') return
+    activeTab.value = 'basic'
+    await nextTick()
+    if (activeTab.value === 'basic') {
+        scrollArea.value?.querySelector('#connectionSettings')?.scrollIntoView({block: 'start'})
+    }
+}
+watch(() => router.currentRoute.value.query.section, openSection)
 
 // 由导航进入时回到原页面，直接打开设置时回到设备列表。
 function closeSettings() {
@@ -53,29 +70,14 @@ const doSelectTab = (key: string) => {
 }
 
 onMounted(() => {
-    if (router.currentRoute.value.query.section === 'shortcut') activeTab.value = 'shortcut'
-    // 从投屏诊断直接进入现有连接组，保留正常返回设备页的历史记录。
-    if (router.currentRoute.value.query.section === 'connection') {
-        scrollArea.value?.querySelector('#connectionSettings')?.scrollIntoView({block: 'start'})
-    }
+    void openSection(router.currentRoute.value.query.section)
     testActionSet('setting.ready', async () => {})
-    testActionSet('setting.tab.basic', () => {
-        activeTab.value = 'basic'
-    })
-    testActionSet('setting.tab.model', () => doSelectTab('model'))
-    testActionSet('setting.tab.cli', () => {
-        activeTab.value = 'cli'
-    })
-    testActionSet('setting.tab.python', () => {
-        activeTab.value = 'python'
-    })
-    testActionSet('setting.tab.shortcut', () => {
-        activeTab.value = 'shortcut'
-    })
-    testActionSet('setting.tab.about', () => {
-        activeTab.value = 'about'
-    })
-    // 截图钩子：setting-about 截图前切到「关于」页签
+    for (const tab of tabs) {
+        testActionSet('setting.tab.' + tab.key, async () => {
+            doSelectTab(tab.key)
+            await nextTick()
+        })
+    }
     testActionSet('setting-about.prepare', async () => {
         activeTab.value = 'about'
         await nextTick()
@@ -84,12 +86,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
     testActionUnset('setting.ready')
-    testActionUnset('setting.tab.basic')
-    testActionUnset('setting.tab.model')
-    testActionUnset('setting.tab.cli')
-    testActionUnset('setting.tab.python')
-    testActionUnset('setting.tab.shortcut')
-    testActionUnset('setting.tab.about')
+    for (const tab of tabs) testActionUnset('setting.tab.' + tab.key)
     testActionUnset('setting-about.prepare')
 })
 </script>
@@ -97,9 +94,6 @@ onBeforeUnmount(() => {
 <style lang="less" scoped>
 .setting-tab {
     color: var(--color-text);
-    transition:
-        background-color 0.2s ease,
-        color 0.2s ease;
 
     &:hover {
         background-color: rgba(0, 0, 0, 0.04);
@@ -153,7 +147,7 @@ onBeforeUnmount(() => {
             </div>
         </div>
         <div id="settingScroll" ref="scrollArea" class="flex-grow min-w-0 overflow-y-auto">
-            <div v-show="activeTab === 'basic'">
+            <div v-if="visited.has('basic')" v-show="activeTab === 'basic'">
                 <div class="p-6">
                     <div class="text-3xl font-bold mb-6 flex items-center gap-2">
                         <i-lucide-settings class="text-3xl" />
@@ -163,8 +157,8 @@ onBeforeUnmount(() => {
                 </div>
             </div>
             <!-- 模型页内的供应商列表和配置区各自滚动，沿用设置内容区的高度。 -->
-            <ModelSetting v-if="activeTab === 'model'" />
-            <div v-show="activeTab === 'python'">
+            <ModelSetting v-if="visited.has('model')" v-show="activeTab === 'model'" />
+            <div v-if="visited.has('python')" v-show="activeTab === 'python'">
                 <div class="p-6">
                     <div class="text-3xl font-bold mb-6 flex items-center gap-2">
                         <i-lucide-package class="text-3xl" />
@@ -173,7 +167,7 @@ onBeforeUnmount(() => {
                     <SettingPython />
                 </div>
             </div>
-            <div v-show="activeTab === 'shortcut'">
+            <div v-if="visited.has('shortcut')" v-show="activeTab === 'shortcut'">
                 <div class="p-6">
                     <div class="text-3xl font-bold mb-6 flex items-center gap-2">
                         <i-lucide-keyboard class="text-3xl" />
@@ -182,7 +176,7 @@ onBeforeUnmount(() => {
                     <SettingShortcut />
                 </div>
             </div>
-            <div v-show="activeTab === 'cli'">
+            <div v-if="visited.has('cli')" v-show="activeTab === 'cli'">
                 <div class="p-6">
                     <div class="text-3xl font-bold mb-6 flex items-center gap-2">
                         <i-lucide-code class="text-3xl" />
@@ -191,7 +185,7 @@ onBeforeUnmount(() => {
                     <SettingCli />
                 </div>
             </div>
-            <div v-show="activeTab === 'about'">
+            <div v-if="visited.has('about')" v-show="activeTab === 'about'">
                 <div class="p-6">
                     <div class="text-3xl font-bold mb-6 flex items-center gap-2">
                         <i-lucide-user class="text-3xl" />
