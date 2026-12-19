@@ -521,7 +521,7 @@ onUnmounted(() => {
                 <a-input
                     v-model="renameValue"
                     :placeholder="$t('ai.renamePlaceholder')"
-                    max-length="60"
+                    :max-length="60"
                     data-testid="ai-session-rename-input"
                     @press-enter="doRenameSession"
                 />
