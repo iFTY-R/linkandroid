@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch} from 'vue'
 import PageHeader from '../components/PageHeader.vue'
 import {t} from '../lang'
 import {Dialog} from '../lib/dialog'
 import {GlobalEvent} from '../lib/event'
-import {deviceDisplayStatus} from '../lib/connectionIssue'
+import {deviceDisplayStatus, type ConnectionRequest} from '../lib/connectionIssue'
 import {enumerationIssue, localServiceIssue, startupIssue} from '../lib/connectionDiagnostics'
 import {mapError} from '../lib/error'
 import {parseDisplayOverride, parseIPPort} from '../lib/linkandroid'
@@ -38,31 +38,52 @@ import DeviceSettingDialog from './Device/DeviceSettingDialog.vue'
 import DeviceShellDialog from './Device/DeviceShellDialog.vue'
 import DeviceWirelessPairingDialog from './Device/DeviceWirelessPairingDialog.vue'
 
-const cameraDialog = ref<InstanceType<typeof DeviceCameraDialog> | null>(null)
-const mirrorAppDialog = ref<InstanceType<typeof DeviceMirrorAppDialog> | null>(null)
-const settingDialog = ref<InstanceType<typeof DeviceSettingDialog> | null>(null)
-const fileManagerDialog = ref<InstanceType<typeof DeviceFileManagerDialog> | null>(null)
-const backupDialog = ref<InstanceType<typeof DeviceBackupDialog> | null>(null)
+/**
+ * 仅在第一次打开时挂载弹窗，随后复用至设备页卸载。自动化注册表需要在进入页面时发现子组件动作。
+ * 同一轮渲染内连续打开同一弹窗时仅处理最新请求，离开页面后已清空的模板引用不会再触发操作。
+ */
+function useDeviceDialog<T extends object, Args extends unknown[]>(
+    _component: new (...args: never[]) => T,
+    show: (dialog: T, ...args: Args) => unknown,
+) {
+    const instance = shallowRef<T | null>(null)
+    const requested = ref(Boolean(window.__test))
+    let generation = 0
 
-const addBackup = (device: DeviceRecord, source: string) => {
-    backupDialog.value?.toggleDialog(true, {device, source})
+    async function open(...args: Args) {
+        const current = ++generation
+        if (!instance.value) {
+            requested.value = true
+            await nextTick()
+        }
+        if (current === generation && instance.value) return show(instance.value, ...args)
+    }
+
+    return {instance, requested, open}
 }
 
-const browseBackup = (device: DeviceRecord, source: string) => {
-    fileManagerDialog.value?.toggleDialog(true, {device, source})
-}
-
-const transferDialog = ref<InstanceType<typeof DeviceTransferDialog> | null>(null)
+const cameraDialog = useDeviceDialog(DeviceCameraDialog, (dialog, device: DeviceRecord) => dialog.show(device))
+const mirrorAppDialog = useDeviceDialog(DeviceMirrorAppDialog, (dialog, device: DeviceRecord) => dialog.show(device))
+const settingDialog = useDeviceDialog(DeviceSettingDialog, (dialog, device: DeviceRecord) => dialog.show(device))
+const fileManagerDialog = useDeviceDialog(DeviceFileManagerDialog, (dialog, device: DeviceRecord, source?: string) =>
+    dialog.toggleDialog(true, source === undefined ? device : {device, source}),
+)
+const backupDialog = useDeviceDialog(DeviceBackupDialog, (dialog, device?: DeviceRecord, source?: string) =>
+    dialog.toggleDialog(true, device && {device, source}),
+)
+const transferDialog = useDeviceDialog(DeviceTransferDialog, (dialog) => dialog.toggleDialog(true))
 const waitingTransfer = computed(() => activeTransfers.value.some((batch) => batch.state === 'waiting'))
-const shellDialog = ref<InstanceType<typeof DeviceShellDialog> | null>(null)
-const adbShellDialog = ref<InstanceType<typeof DeviceAdbShellDialog> | null>(null)
-const connectWifiDialog = ref<InstanceType<typeof DeviceConnectWifiDialog> | null>(null)
-const wirelessPairingDialog = ref<InstanceType<typeof DeviceWirelessPairingDialog> | null>(null)
-const pairingCodeDialog = ref<InstanceType<typeof DevicePairingCodeDialog> | null>(null)
-const defaultSettingDialog = ref<InstanceType<typeof DeviceDefaultSettingDialog> | null>(null)
-const groupSettingDialog = ref<InstanceType<typeof DeviceGroupSettingDialog> | null>(null)
-const groupSelectDialog = ref<InstanceType<typeof DeviceGroupSelectDialog> | null>(null)
-const mirrorDiagnoseDialog = ref<InstanceType<typeof DeviceMirrorDiagnoseDialog> | null>(null)
+const shellDialog = useDeviceDialog(DeviceShellDialog, (dialog) => dialog.show())
+const adbShellDialog = useDeviceDialog(DeviceAdbShellDialog, (dialog, device: DeviceRecord) => dialog.show(device))
+const connectWifiDialog = useDeviceDialog(DeviceConnectWifiDialog, (dialog, request?: ConnectionRequest) =>
+    dialog.toggleDialog(true, request),
+)
+const wirelessPairingDialog = useDeviceDialog(DeviceWirelessPairingDialog, (dialog) => dialog.show())
+const pairingCodeDialog = useDeviceDialog(DevicePairingCodeDialog, (dialog) => dialog.toggleDialog(true))
+const defaultSettingDialog = useDeviceDialog(DeviceDefaultSettingDialog, (dialog) => dialog.show())
+const groupSettingDialog = useDeviceDialog(DeviceGroupSettingDialog, (dialog) => dialog.show())
+const groupSelectDialog = useDeviceDialog(DeviceGroupSelectDialog, (dialog, id: string) => dialog.show(id))
+const mirrorDiagnoseDialog = useDeviceDialog(DeviceMirrorDiagnoseDialog, (dialog) => dialog.toggleDialog(true))
 
 const deviceStore = useDeviceStore()
 
@@ -128,9 +149,10 @@ const connectingId = ref('')
 const connectionWarning = computed(() => startupIssue.value || localServiceIssue.value || enumerationIssue.value)
 
 function requestAuthorization(device: DeviceRecord, handled: () => void) {
-    if (!connectWifiDialog.value || !deviceStore.records.includes(device)) return
-    connectWifiDialog.value.toggleDialog(true, {device, mode: 'mirror'})
+    if (!deviceStore.records.includes(device)) return
+    // 投屏调用方在事件返回时同步判定是否需要兜底提示，不能等弹窗首次挂载完成再认领。
     handled()
+    void connectWifiDialog.open({device, mode: 'mirror'})
 }
 
 const searchKeywords = ref('')
@@ -375,7 +397,7 @@ onMounted(() => {
     })
 })
 
-onUnmounted(() => {
+onBeforeUnmount(() => {
     GlobalEvent.off('mirrorAuthorization', requestAuthorization)
     testActionUnset('device.refresh')
     testActionUnset('device.filterByGroup')
@@ -415,7 +437,7 @@ onUnmounted(() => {
                     <span class="hidden lg:inline">{{ $t('common.refresh') }}</span>
                 </a-button>
                 <a-button
-                    @click="backupDialog?.toggleDialog(true)"
+                    @click="backupDialog.open()"
                     :title="$t('device.backup.title')"
                     :aria-label="$t('device.backup.title')"
                 >
@@ -423,7 +445,7 @@ onUnmounted(() => {
                     <span class="hidden lg:inline">{{ $t('device.backup.title') }}</span>
                 </a-button>
                 <a-button
-                    @click="transferDialog?.toggleDialog(true)"
+                    @click="transferDialog.open()"
                     :title="$t('device.transfer.title')"
                     :aria-label="$t('device.transfer.title')"
                     :type="waitingTransfer ? 'primary' : 'secondary'"
@@ -441,19 +463,19 @@ onUnmounted(() => {
                         <i-lucide-chevron-down aria-hidden="true" class="ml-1" />
                     </a-button>
                     <template #content>
-                        <a-doption @click="connectWifiDialog?.toggleDialog(true)">
+                        <a-doption @click="connectWifiDialog.open()">
                             <template #icon>
                                 <i-lucide-link />
                             </template>
                             {{ $t('device.connectNetwork') }}
                         </a-doption>
-                        <a-doption @click="wirelessPairingDialog?.show()">
+                        <a-doption @click="wirelessPairingDialog.open()">
                             <template #icon>
                                 <i-lucide-qr-code />
                             </template>
                             {{ $t('device.wirelessPairing') }}
                         </a-doption>
-                        <a-doption @click="pairingCodeDialog?.toggleDialog(true)">
+                        <a-doption @click="pairingCodeDialog.open()">
                             <template #icon>
                                 <i-lucide-shield />
                             </template>
@@ -468,25 +490,25 @@ onUnmounted(() => {
                         </template>
                     </a-button>
                     <template #content>
-                        <a-doption @click="groupSettingDialog?.show()">
+                        <a-doption @click="groupSettingDialog.open()">
                             <template #icon>
                                 <i-lucide-folder-cog />
                             </template>
                             {{ $t('device.groupSettings') }}
                         </a-doption>
-                        <a-doption @click="shellDialog?.show()">
+                        <a-doption @click="shellDialog.open()">
                             <template #icon>
                                 <i-lucide-terminal />
                             </template>
                             {{ $t('device.commandLineTool') }}
                         </a-doption>
-                        <a-doption @click="mirrorDiagnoseDialog?.show()">
+                        <a-doption @click="mirrorDiagnoseDialog.open()">
                             <template #icon>
                                 <i-lucide-stethoscope />
                             </template>
                             {{ $t('device.diagnose') }}
                         </a-doption>
-                        <a-doption @click="defaultSettingDialog?.show()">
+                        <a-doption @click="defaultSettingDialog.open()">
                             <template #icon>
                                 <i-lucide-sliders-horizontal />
                             </template>
@@ -620,14 +642,14 @@ onUnmounted(() => {
                     <div>{{ $t('hostIssue.' + connectionWarning.issue) }}</div>
                     <div class="select-text break-all text-xs">{{ connectionWarning.detail }}</div>
                 </div>
-                <a-button size="small" @click="mirrorDiagnoseDialog?.toggleDialog(true)">
+                <a-button size="small" @click="mirrorDiagnoseDialog.open()">
                     {{ $t(connectionWarning.issue === 'permission' ? 'hostIssue.repair' : 'device.diagnose') }}
                 </a-button>
             </div>
             <DeviceEmpty
                 v-if="!deviceStore.records.length"
-                @pair="wirelessPairingDialog?.show()"
-                @connect="connectWifiDialog?.toggleDialog(true)"
+                @pair="wirelessPairingDialog.open()"
+                @connect="connectWifiDialog.open()"
             />
             <div v-else-if="!filterRecords.length" class="text-center">
                 <DeviceFilterEmpty />
@@ -653,37 +675,49 @@ onUnmounted(() => {
                         @used="markUsed(r.id)"
                         :selected="selectedDeviceIds.has(r.id)"
                         @toggle="toggleSelect(r.id)"
-                        @file-manager="fileManagerDialog?.toggleDialog(true, r)"
-                        @setting="settingDialog?.show(r)"
-                        @adb-shell="adbShellDialog?.show(r)"
-                        @camera="cameraDialog?.show(r)"
-                        @mirror-app="mirrorAppDialog?.show(r)"
-                        @group-select="groupSelectDialog?.show(r.id)"
-                        @connection-request="connectWifiDialog?.toggleDialog(true, $event)"
+                        @file-manager="fileManagerDialog.open(r)"
+                        @setting="settingDialog.open(r)"
+                        @adb-shell="adbShellDialog.open(r)"
+                        @camera="cameraDialog.open(r)"
+                        @mirror-app="mirrorAppDialog.open(r)"
+                        @group-select="groupSelectDialog.open(r.id)"
+                        @connection-request="connectWifiDialog.open($event)"
                     />
                 </div>
             </div>
         </div>
     </div>
-    <DeviceConnectWifiDialog ref="connectWifiDialog" @connecting="connectingId = $event" @update="doRefresh" @diagnose="mirrorDiagnoseDialog?.show()" />
-    <DeviceWirelessPairingDialog ref="wirelessPairingDialog" @update="doRefresh" @manual="pairingCodeDialog?.toggleDialog(true)" />
-    <DevicePairingCodeDialog ref="pairingCodeDialog" @update="doRefresh" />
-    <DeviceCameraDialog ref="cameraDialog" />
-    <DeviceMirrorAppDialog ref="mirrorAppDialog" />
-    <DeviceSettingDialog ref="settingDialog" />
-    <DeviceFileManagerDialog
-        ref="fileManagerDialog"
-        @transfers="transferDialog?.toggleDialog(true)"
-        @backup="addBackup"
+    <DeviceConnectWifiDialog
+        v-if="connectWifiDialog.requested.value"
+        :ref="connectWifiDialog.instance"
+        @connecting="connectingId = $event"
+        @update="doRefresh"
+        @diagnose="mirrorDiagnoseDialog.open()"
     />
-    <DeviceBackupDialog ref="backupDialog" @browse="browseBackup" />
-    <DeviceTransferDialog ref="transferDialog" />
-    <DeviceAdbShellDialog ref="adbShellDialog" />
-    <DeviceShellDialog ref="shellDialog" />
-    <DeviceDefaultSettingDialog ref="defaultSettingDialog" />
-    <DeviceGroupSettingDialog ref="groupSettingDialog" />
-    <DeviceGroupSelectDialog ref="groupSelectDialog" />
-    <DeviceMirrorDiagnoseDialog ref="mirrorDiagnoseDialog" />
+    <DeviceWirelessPairingDialog
+        v-if="wirelessPairingDialog.requested.value"
+        :ref="wirelessPairingDialog.instance"
+        @update="doRefresh"
+        @manual="pairingCodeDialog.open()"
+    />
+    <DevicePairingCodeDialog v-if="pairingCodeDialog.requested.value" :ref="pairingCodeDialog.instance" @update="doRefresh" />
+    <DeviceCameraDialog v-if="cameraDialog.requested.value" :ref="cameraDialog.instance" />
+    <DeviceMirrorAppDialog v-if="mirrorAppDialog.requested.value" :ref="mirrorAppDialog.instance" />
+    <DeviceSettingDialog v-if="settingDialog.requested.value" :ref="settingDialog.instance" />
+    <DeviceFileManagerDialog
+        v-if="fileManagerDialog.requested.value"
+        :ref="fileManagerDialog.instance"
+        @transfers="transferDialog.open()"
+        @backup="backupDialog.open"
+    />
+    <DeviceBackupDialog v-if="backupDialog.requested.value" :ref="backupDialog.instance" @browse="fileManagerDialog.open" />
+    <DeviceTransferDialog v-if="transferDialog.requested.value" :ref="transferDialog.instance" />
+    <DeviceAdbShellDialog v-if="adbShellDialog.requested.value" :ref="adbShellDialog.instance" />
+    <DeviceShellDialog v-if="shellDialog.requested.value" :ref="shellDialog.instance" />
+    <DeviceDefaultSettingDialog v-if="defaultSettingDialog.requested.value" :ref="defaultSettingDialog.instance" />
+    <DeviceGroupSettingDialog v-if="groupSettingDialog.requested.value" :ref="groupSettingDialog.instance" />
+    <DeviceGroupSelectDialog v-if="groupSelectDialog.requested.value" :ref="groupSelectDialog.instance" />
+    <DeviceMirrorDiagnoseDialog v-if="mirrorDiagnoseDialog.requested.value" :ref="mirrorDiagnoseDialog.instance" />
 </template>
 
 <style scoped lang="less">
