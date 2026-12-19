@@ -129,14 +129,14 @@ const doDebugToggle = () => {
     <DeviceRecordDialog v-for="[id, session] in recordingSessions" :key="id" :session="session" />
     <!-- 调试弹窗 -->
     <template v-if="isDev">
-        <div class="fixed top-10 left-0 z-50">
+        <div class="fixed top-2 left-1/2 z-50">
             <a-button shape="circle" size="mini" class="opacity-50 hover:opacity-100" @click="doDebugToggle">
                 <template #icon><icon-bug /></template>
             </a-button>
         </div>
         <div
             v-if="debugVisible"
-            class="fixed top-14 left-4 z-50 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-lg p-3 w-80"
+            class="fixed top-10 left-1/2 -translate-x-1/2 z-50 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-lg p-3 w-80"
         >
             <div class="font-bold text-sm mb-2">{{ $t('common.debugInfo') }}</div>
             <div class="flex items-center gap-2">

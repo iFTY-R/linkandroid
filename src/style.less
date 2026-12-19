@@ -92,13 +92,18 @@ body {
     color: var(--color-text-page-nav);
     border-radius: 0.5rem;
     margin: 0 0.25rem 0.25rem;
-    transition: background-color 0.2s ease, color 0.2s ease;
+    cursor: pointer;
+
+    &.mt-auto {
+        margin-top: auto;
+    }
 
     &:hover {
         background: rgba(0, 0, 0, 0.04);
         color: var(--color-primary);
     }
 
+    &:active,
     &.active {
         background: var(--color-bg-page-nav-active);
         color: var(--color-text-page-nav-active);
@@ -109,7 +114,7 @@ body {
     }
 }
 
-body[data-theme="dark"] .page-nav-item:hover {
+body[data-theme="dark"] .page-nav-item:hover:not(.active):not(:active) {
     background: rgba(255, 255, 255, 0.06);
 }
 

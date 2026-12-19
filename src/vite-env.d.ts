@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+/// <reference types="unplugin-icons/types/vue3" />
 import type {Dialog} from './lib/dialog'
 import type {Router} from 'vue-router'
 
