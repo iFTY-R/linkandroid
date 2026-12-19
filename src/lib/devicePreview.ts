@@ -2,8 +2,21 @@ import {onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {useDeviceStore} from '../store/modules/device'
 import {EnumDeviceStatus, type DeviceRecord} from '../types/Device'
 
-// 每张原始 PNG 都会经过 ADB 和浏览器解码，多机浏览时限制同时处理的帧数。
+// 多机按入队顺序补帧，空位释放时直接唤醒下一张卡片，避免每台设备定时争抢。
+const pendingCaptures = new Set<() => Promise<void>>()
 let activeCaptures = 0
+
+function drainCaptures() {
+    while (activeCaptures < 2 && pendingCaptures.size) {
+        const poll = pendingCaptures.values().next().value!
+        pendingCaptures.delete(poll)
+        activeCaptures++
+        void poll().finally(() => {
+            activeCaptures--
+            drainCaptures()
+        })
+    }
+}
 
 /** 仅为可见卡片补充首帧和缺失的推送。切换页面、关闭预览或更换连接时作废在途请求。 */
 export function useDevicePreview(record: () => DeviceRecord) {
@@ -21,7 +34,7 @@ export function useDevicePreview(record: () => DeviceRecord) {
         inView.value = false
         if (!element) return
         const observer = new IntersectionObserver(([entry]) => {
-            inView.value = entry.isIntersecting
+            if (element === target.value) inView.value = entry.isIntersecting
         })
         observer.observe(element)
         cleanup(() => observer.disconnect())
@@ -41,34 +54,31 @@ export function useDevicePreview(record: () => DeviceRecord) {
             }
             let cancelled = false
             let timer: ReturnType<typeof setTimeout>
+            const enqueue = () => {
+                pendingCaptures.add(poll)
+                drainCaptures()
+            }
             cleanup(() => {
                 cancelled = true
                 clearTimeout(timer)
+                pendingCaptures.delete(poll)
             })
             const poll = async () => {
                 const runtime = device.runtime
-                if (cancelled || !runtime || device.status !== EnumDeviceStatus.CONNECTED) return
+                if (cancelled || document.hidden || !runtime || device.status !== EnumDeviceStatus.CONNECTED) return
                 // 扩展客户端每秒推送，连续缺帧时再由 ADB 接管。手动截图和投屏启动优先。
-                const stale = Date.now() - (runtime.previewUpdatedAt || 0) >= 3000
-                if (
-                    !stale ||
-                    runtime.previewLoading ||
-                    runtime.mirrorStarting ||
-                    connection.capturing ||
-                    activeCaptures >= 2
-                ) {
-                    timer = setTimeout(poll, stale ? 400 : 1000)
+                const remaining = 3000 - (Date.now() - (runtime.previewUpdatedAt || 0))
+                if (remaining > 0 || runtime.previewLoading || runtime.mirrorStarting || connection.capturing) {
+                    timer = setTimeout(enqueue, remaining > 0 ? Math.min(remaining, 3000) : 400)
                     return
                 }
-                activeCaptures++
                 try {
                     await store.refreshPreview(device, () => !cancelled)
                 } finally {
-                    activeCaptures--
-                    if (!cancelled) timer = setTimeout(poll, runtime.previewError ? 8000 : 3000)
+                    if (!cancelled) timer = setTimeout(enqueue, runtime.previewError ? 8000 : 3000)
                 }
             }
-            void poll()
+            enqueue()
         },
     )
     return target

@@ -9,6 +9,7 @@ import {GlobalEvent} from '../../lib/event'
 import {enumerationIssue, hostIssue, inspectStartup, localServiceIssue} from '../../lib/connectionDiagnostics'
 import {pasteToDevice} from '../../lib/deviceClipboard'
 import {runPanelAction} from '../../lib/devicePanel'
+import {encodeDevicePreview} from '../../lib/devicePreviewFrame'
 import {toggleDeviceRecording} from '../../lib/deviceRecording'
 import {mapError} from '../../lib/error'
 import {mirrorFailureHint} from '../../lib/videoFailure'
@@ -19,7 +20,6 @@ import {appendWifiStayAwake, canSetDecoder, hardwareDecodeKey, scrcpyCapabilitie
 import {connectionQuality, maxSizes} from '../../lib/mirrorQuality'
 import {appendPreferredEncoder} from '../../lib/preferredEncoder'
 import {ShellUtil} from '../../lib/util'
-import {compressChatImage} from '../../support/agent/useChatImages'
 
 import {
     AppMirror,
@@ -936,17 +936,19 @@ export const deviceStore = defineStore('device', {
             if (!current()) return false
             runtime.previewLoading = true
             const timestamp = runtime.previewUpdatedAt
+            // 超时只会结束 Promise.race，底层 ADB 仍可能返回一张大图。
+            let finished = false
+            const needed = () => !finished && current() && timestamp === runtime.previewUpdatedAt
             let timer: ReturnType<typeof setTimeout> | undefined
             try {
                 const timeout = new Promise<never>((_, reject) => {
                     timer = setTimeout(() => reject(new Error('ProcessTimeout')), 10000)
                 })
-                const capture = $mapi.adb.screencap(id).then((png) =>
-                    compressChatImage('data:image/png;base64,' + png, 960),
-                )
+                const capture = $mapi.adb.screencap(id).then((png) => encodeDevicePreview(png, needed))
                 const frame = await Promise.race([capture, timeout])
                 if (!current()) return false
                 if (timestamp !== runtime.previewUpdatedAt) return true
+                if (!frame) return false
                 device.screenshot = frame
                 runtime.previewUpdatedAt = Date.now()
                 runtime.previewError = ''
@@ -961,6 +963,7 @@ export const deviceStore = defineStore('device', {
                 }
                 return false
             } finally {
+                finished = true
                 clearTimeout(timer)
                 if (runtime.connection === connection) runtime.previewLoading = false
             }
