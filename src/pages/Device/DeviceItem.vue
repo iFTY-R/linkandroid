@@ -5,12 +5,13 @@ import {t} from '../../lang'
 import {Dialog} from '../../lib/dialog'
 import {mirrorControlsDialog} from '../../lib/mirrorControls'
 import {pasteToDevice, uploadFolder} from '../../lib/deviceClipboard'
-import {deviceDisplayStatus, type ConnectionRequest} from '../../lib/connectionIssue'
+import {adbTransport, deviceDisplayStatus, type ConnectionRequest} from '../../lib/connectionIssue'
 import {mapError} from '../../lib/error'
 import {isIPWithPort, parseIPPort} from '../../lib/linkandroid'
 import {useDeviceStore} from '../../store/modules/device'
 import {useSettingStore} from '../../store/modules/setting'
-import {enqueueUploads} from '../../store/modules/transfers'
+import {backupJobs, backupRules} from '../../store/modules/backups'
+import {activeTransfers, enqueueUploads} from '../../store/modules/transfers'
 import {DeviceRecord, EnumDeviceStatus, EnumDeviceType} from '../../types/Device'
 import DeviceActionConnect from './DeviceActionConnect.vue'
 import DeviceActionDisconnect from './DeviceActionDisconnect.vue'
@@ -204,24 +205,43 @@ const onPreviewDrop = (event: DragEvent) => {
     }
 }
 
-const doDelete = async (device: DeviceRecord) => {
-    // 设备重新上线、被筛除或同一 ID 的记录被替换时，旧确认失效。
-    const id = device.id
-    const canRemove = () =>
-        isCurrentDevice(device) && device.id === id && device.status === EnumDeviceStatus.DISCONNECTED
-    if (!canRemove()) return
+const deleting = ref(false)
+
+async function doDelete(device: DeviceRecord) {
+    if (deleting.value || isConnecting.value) return
+    const {id, status} = device
+    const connection = device.runtime?.connection
+    const transport = adbTransport(device.raw)
+    // 确认期间掉线、换机或开始新任务时，旧授权失效。
+    const canRemove = () => {
+        if (!isCurrentDevice(device) || device.id !== id || device.status !== status || isConnecting.value ||
+            device.runtime?.connection !== connection || adbTransport(device.raw) !== transport) {
+            throw new Error(t('device.deleteChanged'))
+        }
+        if (deviceStore.isMirroring(device) || device.runtime?.cameraController || device.runtime?.mirrorStarting ||
+            device.runtime?.appMirrors?.length || recordingSessions.has(id) ||
+            activeTransfers.value.some((batch) => batch.deviceId === id) ||
+            backupRules.value.some((rule) => rule.deviceId === id && backupJobs[rule.id])) {
+            throw new Error(t('device.deleteBusy'))
+        }
+    }
+    deleting.value = true
     try {
-        if (!(await Dialog.confirm(t('device.deleteConfirm', {id})))) return
-        if (!canRemove()) return
+        canRemove()
+        const label = device.name && device.name !== id ? device.name + ' · ' + id : id
+        const message = t('device.deleteConfirm', {id: label}) + (device.runtime?.adbState ? t('device.deleteOnline') : '')
+        if (!(await Dialog.confirm(message, t('device.delete'), t('common.delete')))) return
         const loading = Dialog.loadingOn(t('device.deleting'))
         try {
-            await deviceStore.delete(device)
+            await deviceStore.delete(device, canRemove)
             Dialog.tipSuccess(t('device.deleteSuccess'))
         } finally {
             loading.close()
         }
     } catch (e) {
         Dialog.tipError(mapError(e))
+    } finally {
+        deleting.value = false
     }
 }
 
@@ -590,7 +610,8 @@ const onEditName = async (device: DeviceRecord, name: string) => {
                                     {{ $t('device.settings') }}
                                 </a-doption>
                                 <a-doption
-                                    v-if="record.status === EnumDeviceStatus.DISCONNECTED"
+                                    :disabled="isConnecting || deleting"
+                                    class="!text-[rgb(var(--danger-6))]"
                                     @click="doDelete(record)"
                                 >
                                     <template #icon>
@@ -613,26 +634,54 @@ const onEditName = async (device: DeviceRecord, name: string) => {
                         :disabled="action === 'mirror' && record.runtime?.mirrorStarting"
                         @click="quick?.run(action)"
                     >
+                        <template #icon>
+                            <i-mdi-stop-circle v-if="action === 'mirror' && mirroring" />
+                            <i-mdi-cast v-else-if="action === 'mirror'" />
+                            <i-mdi-android v-else-if="action === 'apps'" />
+                            <i-mdi-folder v-else-if="action === 'files'" />
+                            <i-mdi-camera v-else-if="action === 'screenshot'" />
+                            <i-lucide-gamepad-2 v-else-if="action === 'controls'" />
+                            <i-mdi-video v-else-if="action === 'record'" :class="{'text-red-500': recording === 'recording'}" />
+                        </template>
                         {{ $t(action === 'mirror' && mirroring ? 'device.stopMainMirror' : actionLabels[action]) }}
                     </a-doption>
-                    <a-doption @click="quick?.install()">{{ $t('device.installApp') }}</a-doption>
+                    <a-doption @click="quick?.install()">
+                        <template #icon><i-lucide-package-plus /></template>
+                        {{ $t('device.installApp') }}
+                    </a-doption>
                     <a-divider class="!my-1" />
                 </template>
                 <a-doption
                     v-else-if="canReconnect"
                     @click="emit('connection-request', {device: record, mode: 'reconnect'})"
                 >
+                    <template #icon><i-lucide-plug /></template>
                     {{ $t('device.reconnect') }}
                 </a-doption>
                 <a-doption
                     v-else-if="unauthorized"
                     @click="emit('connection-request', {device: record, mode: 'mirror'})"
                 >
+                    <template #icon><i-lucide-shield /></template>
                     {{ $t('authorize.mirror') }}
                 </a-doption>
-                <a-doption @click="emit('pin')">{{ $t(pinned ? 'device.order.unpin' : 'device.order.pin') }}</a-doption>
-                <a-doption @click="emit('group-select')">{{ $t('device.groupSelectTitle') }}</a-doption>
-                <a-doption @click="emit('setting')">{{ $t('device.settings') }}</a-doption>
+                <a-doption @click="emit('pin')">
+                    <template #icon><i-lucide-pin-off v-if="pinned" /><i-lucide-pin v-else /></template>
+                    {{ $t(pinned ? 'device.order.unpin' : 'device.order.pin') }}
+                </a-doption>
+                <a-doption @click="emit('group-select')">
+                    <template #icon><i-mdi-folder-outline /></template>
+                    {{ $t('device.groupSelectTitle') }}
+                </a-doption>
+                <a-doption @click="emit('setting')">
+                    <template #icon><i-lucide-settings /></template>
+                    {{ $t('device.settings') }}
+                </a-doption>
+                <a-divider class="!my-1" />
+                <a-doption :disabled="isConnecting || deleting" class="!text-[rgb(var(--danger-6))]" @click="doDelete(record)">
+                    <template #icon><i-lucide-trash-2 /></template>
+                    {{ $t('device.delete') }}
+                </a-doption>
             </div>
         </template>
     </a-dropdown>
@@ -646,9 +695,14 @@ const onEditName = async (device: DeviceRecord, name: string) => {
     column-gap: 8px;
 }
 .device-context-menu :deep(.arco-dropdown-option) {
-    min-width: 144px;
+    min-width: 168px;
     line-height: 30px;
     height: 30px;
+}
+.device-context-menu :deep(.arco-dropdown-option-icon) {
+    flex: 0 0 16px;
+    justify-content: center;
+    font-size: 16px;
 }
 .identity {
     grid-area: identity;

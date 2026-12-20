@@ -4,7 +4,7 @@ import {computed, ComputedRef, nextTick, ref, toRaw} from 'vue'
 import {SHORTCUT_CONFIG_KEY} from '../../../electron/lib/shortcutKeys'
 import {t} from '../../lang'
 import {Dialog} from '../../lib/dialog'
-import {awaitingAuthorization, connectionIssue} from '../../lib/connectionIssue'
+import {adbTransport, awaitingAuthorization, connectionIssue} from '../../lib/connectionIssue'
 import {GlobalEvent} from '../../lib/event'
 import {enumerationIssue, hostIssue, inspectStartup, localServiceIssue} from '../../lib/connectionDiagnostics'
 import {pasteToDevice} from '../../lib/deviceClipboard'
@@ -104,7 +104,10 @@ const deviceManageStartedAt = new Map<string, number>()
 // refresh 单飞：adb watch / WebSocket 会并发触发 refresh，多次并发会导致状态反复翻转
 let refreshChain: Promise<void> | null = null
 let refreshRequested = false
-// 切换地址时先完成正在枚举的快照，再让后续 watch 通知读取新地址。
+// 删除只作用于本地档案。记住本轮仍在 ADB 中的传输，等它下线、重连或用户主动添加后再建档。
+let liveTransports = new Map<string, ReturnType<typeof adbTransport>>()
+const removedTransports = new Map<string, ReturnType<typeof adbTransport>>()
+// 切换地址或删除时先完成正在枚举的快照，再放行后续 watch 通知。
 let networkChange: Promise<void> | null = null
 
 // 每次上线最多尝试三次。设备重新连通或节点下线后重置计数。
@@ -665,10 +668,18 @@ export const deviceStore = defineStore('device', {
                 enumerationIssue.value = {issue: hostIssue(error), detail: String(error)}
             }
         },
+        restoreConnection(id: string) {
+            removedTransports.delete(id)
+        },
         async connectedDevices(): Promise<DeviceRecord[]> {
             const res = await $mapi.adb.devices()
             const data: DeviceRecord[] = []
+            liveTransports = new Map((res || []).map((row: DeviceRecord['raw']) => [row.id, adbTransport(row)]))
+            for (const [id, transport] of removedTransports) {
+                if (!liveTransports.has(id) || liveTransports.get(id) !== transport) removedTransports.delete(id)
+            }
             for (const d of res || []) {
+                if (removedTransports.has(d.id)) continue
                 data.push({
                     id: d.id,
                     type: isIPWithPort(d.id) || isAdbMdns(d.id) ? EnumDeviceType.WIFI : EnumDeviceType.USB,
@@ -828,19 +839,43 @@ export const deviceStore = defineStore('device', {
                 await this.sync()
             }
         },
-        async delete(device: DeviceRecord) {
-            const index = this.records.findIndex((record) => record.id === device.id)
-            if (index === -1) {
-                return
+        async delete(device: DeviceRecord, validate: () => void) {
+            if (networkChange) throw new Error(t('device.deleteChanged'))
+            const remove = async () => {
+                await refreshChain
+                const previous = await $mapi.storage.read('device', {})
+                validate()
+                if (!this.records.includes(device)) throw new Error(t('device.deleteChanged'))
+                const ids = new Set([device.id, ...(device.wirelessRoutes || []).map((route) => route.id)])
+                const records = this.records.filter((record) => record !== device)
+                const groups = this.groups.map((group) => ({
+                    ...group,
+                    deviceIds: group.deviceIds.filter((id) => !ids.has(id)),
+                }))
+                // 设备和分组同次落盘。失败时保留卡片和控制器，恢复存储层的内存缓存。
+                try {
+                    await $mapi.storage.write('device', {...previous, records: savedRecords(records), groups})
+                } catch (error) {
+                    await $mapi.storage.write('device', previous).catch((reason) => $mapi.log.error('Device.restore', String(reason)))
+                    throw error
+                }
+                for (const id of ids) {
+                    if (liveTransports.has(id)) removedTransports.set(id, liveTransports.get(id))
+                    tailAttempts.delete(id)
+                }
+                this.stopAllMirrors(device)
+                clearMirrorHost(device.id)
+                stopDeviceManage(device.id)
+                deleteDeviceRuntime(device)
+                this.groups = groups
+                this.records = records
             }
-            // 删除前先收尾投屏/摄像头进程，否则进程会变成孤儿继续占用手机端编码器
-            this.stopAllMirrors(device)
-            clearMirrorHost(device.id)
-            stopDeviceManage(device.id)
-            deleteDeviceRuntime(device)
-            tailAttempts.delete(device.id)
-            this.records.splice(index, 1)
-            await this.sync()
+            networkChange = remove()
+            try {
+                await networkChange
+            } finally {
+                networkChange = null
+            }
         },
         async edit(device: DeviceRecord, update: Partial<DeviceRecord>, sync: boolean = true) {
             const record = this.records.find((record) => record.id === device.id)

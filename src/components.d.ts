@@ -110,6 +110,7 @@ declare module 'vue' {
     ILucidePanelsTopLeft: typeof import('~icons/lucide/panels-top-left')['default']
     ILucidePencil: typeof import('~icons/lucide/pencil')['default']
     ILucidePin: typeof import('~icons/lucide/pin')['default']
+    ILucidePinOff: typeof import('~icons/lucide/pin-off')['default']
     ILucidePlay: typeof import('~icons/lucide/play')['default']
     ILucidePlug: typeof import('~icons/lucide/plug')['default']
     ILucidePlus: typeof import('~icons/lucide/plus')['default']

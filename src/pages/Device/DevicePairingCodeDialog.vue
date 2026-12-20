@@ -55,7 +55,7 @@ const statusText = computed(() => {
     if (stage.value === 'connect') return t('device.pairedConnecting')
     return t('device.checkingTarget')
 })
-const emit = defineEmits({update: () => true})
+const emit = defineEmits<{update: [id: string]}>()
 
 // 只有当前提交持有此取消句柄。关闭和超时同时结束等待，迟到的控制器单独回收。
 let cancelAttempt: (() => void) | undefined
@@ -175,7 +175,7 @@ const doConnect = async () => {
             if (device?.type === 'device') {
                 Dialog.tipSuccess(t('device.connectSuccessShort'))
                 hide()
-                emit('update')
+                emit('update', connectedId)
                 return
             }
             if (device?.type === 'unauthorized') {

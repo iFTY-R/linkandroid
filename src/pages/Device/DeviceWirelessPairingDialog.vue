@@ -23,7 +23,7 @@ let scannerActive = false
 let pairingGeneration = 0
 
 const emit = defineEmits({
-    update: () => true,
+    update: (id: string) => !!id,
     manual: () => true,
 })
 
@@ -176,7 +176,7 @@ const startPairingService = async () => {
                 closeTimer = setTimeout(() => {
                     if (generation === pairingGeneration) hide()
                 }, 1000)
-                emit('update')
+                emit('update', result.device.id)
             } else {
                 const reason = connectionIssue(result.error, scanIssue || phase)
                 const failure = pairingStatus.value.startsWith('connecting')

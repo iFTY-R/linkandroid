@@ -207,6 +207,7 @@ async function doSubmit(switchingUsb = false) {
                 }
                 Dialog.tipSuccess(t('device.connectSuccessShort'))
                 hide()
+                deviceStore.restoreConnection(id)
                 emit('update')
                 return
             }

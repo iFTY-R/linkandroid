@@ -318,6 +318,11 @@ const resetFilters = () => {
     searchKeywords.value = ''
 }
 
+function onPaired(id: string) {
+    deviceStore.restoreConnection(id)
+    void doRefresh()
+}
+
 const doRefresh = async () => {
     if (loading.value) return
     loading.value = true
@@ -697,10 +702,10 @@ onBeforeUnmount(() => {
     <DeviceWirelessPairingDialog
         v-if="wirelessPairingDialog.requested.value"
         :ref="wirelessPairingDialog.instance"
-        @update="doRefresh"
+        @update="onPaired"
         @manual="pairingCodeDialog.open()"
     />
-    <DevicePairingCodeDialog v-if="pairingCodeDialog.requested.value" :ref="pairingCodeDialog.instance" @update="doRefresh" />
+    <DevicePairingCodeDialog v-if="pairingCodeDialog.requested.value" :ref="pairingCodeDialog.instance" @update="onPaired" />
     <DeviceCameraDialog v-if="cameraDialog.requested.value" :ref="cameraDialog.instance" />
     <DeviceMirrorAppDialog v-if="mirrorAppDialog.requested.value" :ref="mirrorAppDialog.instance" />
     <DeviceSettingDialog v-if="settingDialog.requested.value" :ref="settingDialog.instance" />
