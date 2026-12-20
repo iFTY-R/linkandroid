@@ -35,7 +35,22 @@ jobs:
 
       # 完整入口准备 ADB、scrcpy、FFmpeg、CLI 和便携 Python，再生成 NSIS 安装包。
       - name: 构建当前提交
-        run: npm run build
+        shell: pwsh
+        run: |
+          # 将失败阶段和错误摘要写入检查注释，方便从运行概览定位打包问题。
+          $log = Join-Path $env:RUNNER_TEMP 'windows-build.log'
+          npm run build 2>&1 | Tee-Object -FilePath $log
+          $buildExit = $LASTEXITCODE
+          if ($buildExit -ne 0) {
+            $lines = Get-Content -LiteralPath $log
+            $stage = $lines | Where-Object { $_ -match '^───' } | Select-Object -Last 1
+            $errors = $lines | Where-Object { $_ -match 'error|failed|fatal|not found|cannot|missing|exception|denied|\.go:\d+:' } |
+              Select-Object -First 12
+            if (!$errors) { $errors = $lines | Select-Object -Last 12 }
+            $summary = (@($stage) + $errors -join ' ') -replace '%', '%25'
+            Write-Host "::error title=Windows x64::$($summary.Substring(0, [Math]::Min(3000, $summary.Length)))"
+            exit $buildExit
+          }
         env:
           TARGET_ARCH: x64
 
