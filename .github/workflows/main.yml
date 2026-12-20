@@ -8,6 +8,8 @@ on:
 
 jobs:
   build:
+    # 上游构建依赖独立源码仓库和发布服务，私有仓库默认使用 windows.yml。
+    if: github.repository == 'modstart-lib/linkandroid' || vars.ENABLE_UPSTREAM_WORKFLOWS == 'true'
     runs-on: ${{ matrix.os }}
 
     strategy:

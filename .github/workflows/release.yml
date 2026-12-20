@@ -7,6 +7,7 @@ on:
 
 jobs:
   build:
+    if: github.repository == 'modstart-lib/linkandroid' || vars.ENABLE_UPSTREAM_WORKFLOWS == 'true'
     runs-on: ${{ matrix.os }}
 
     strategy:

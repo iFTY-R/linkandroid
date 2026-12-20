@@ -1,0 +1,75 @@
+name: Windows x64 私有构建
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'AnLink-research/**'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          cache-dependency-path: cli/go.sum
+
+      - name: 按锁文件安装依赖
+        run: npm ci --ignore-scripts
+
+      # 完整入口准备 ADB、scrcpy、FFmpeg、CLI 和便携 Python，再生成 NSIS 安装包。
+      - name: 构建当前提交
+        run: npm run build
+        env:
+          TARGET_ARCH: x64
+
+      - name: 核对安装资源与安装包
+        shell: pwsh
+        run: |
+          $resources = 'dist-release/win-unpacked/resources'
+          $required = @(
+            'app.asar'
+            'cli/linkandroid.exe'
+            'env/task/_aienv/Scripts/python.exe'
+            'env/task/init-windows.sh'
+            'env/task/lib/la/__init__.py'
+            'extra/win-x86/scrcpy/adb.exe'
+            'extra/win-x86/scrcpy/scrcpy.exe'
+            'extra/win-x86/scrcpy/scrcpy-server'
+            'extra/win-x86/ffmpeg.exe'
+            'extra/win-x86/ffprobe.exe'
+          )
+          foreach ($file in $required) {
+            $path = Join-Path $resources $file
+            if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "缺少文件 $file" }
+            if ((Get-Item -LiteralPath $path).Length -eq 0) {
+              throw "文件为空 $file"
+            }
+          }
+          $setup = @(Get-ChildItem -Path dist-release -Filter '*-win-setup-x64.exe' -File)
+          if ($setup.Count -ne 1 -or $setup[0].Length -eq 0) { throw '未生成唯一有效的 x64 安装包' }
+
+      - name: 保存 Windows 安装包
+        uses: actions/upload-artifact@v7
+        with:
+          name: LinkAndroid-win-x64-${{ github.sha }}
+          path: dist-release/*-win-setup-x64.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
