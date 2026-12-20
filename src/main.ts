@@ -105,3 +105,8 @@ app.mount('#app').$nextTick(() => {
     // the storage bootstrap and leave custom providers missing.
     model.init().then()
 })
+
+// 路由组件是懒加载的，等首个布局实际绘制一帧后再收起启动页。
+router.isReady().then(() => {
+    requestAnimationFrame(() => requestAnimationFrame(() => window.__page.ipcSend('main:painted', 'ready')))
+})

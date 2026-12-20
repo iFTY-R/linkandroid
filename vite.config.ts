@@ -70,30 +70,11 @@ export default defineConfig(({command}) => {
             },
             {
                 name: "process-variables",
-                closeBundle() {
-                    const files = [
-                        "splash.html",
-                        "index.html",
-                        "page/about.html",
-                        "page/feedback.html",
-                        "page/guide.html",
-                        "page/monitor.html",
-                        "page/payment.html",
-                        "page/setup.html",
-                        "page/user.html",
-                        "page/log.html",
-                    ];
-                    files.forEach(f => {
-                        const p = path.resolve(__dirname, "dist", f);
-                        if(!fs.existsSync(p)) {
-                            return;
-                        }
-                        let html = fs.readFileSync(p, "utf-8");
-                        for (const key in AppConfig) {
-                            html = html.replace(new RegExp(`%${key}%`, "g"), AppConfig[key]);
-                        }
-                        fs.writeFileSync(p, html, "utf-8");
-                    });
+                // 启动页和各窗口共用 HTML 入口，开发服务和打包时都在渲染前填入应用信息。
+                transformIndexHtml(html) {
+                    return html.replace(/%(name|slogan|version)%/g, (_, key: "name" | "slogan" | "version") =>
+                        AppConfig[key].replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;")
+                    );
                 },
             },
             electron([
@@ -185,6 +166,7 @@ export default defineConfig(({command}) => {
             rollupOptions: {
                 input: {
                     main: path.resolve(__dirname, "index.html"),
+                    splash: path.resolve(__dirname, "splash.html"),
                     about: path.resolve(__dirname, "page/about.html"),
                     feedback: path.resolve(__dirname, "page/feedback.html"),
                     user: path.resolve(__dirname, "page/user.html"),

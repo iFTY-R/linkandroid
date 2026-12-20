@@ -82,7 +82,8 @@ export const DevToolsManager = {
         }
     },
     register(name: string, win: BrowserWindow | BrowserView) {
-        if (!isDev || !DevToolsManager.enable) {
+        // 仅在自动调试时创建独立窗口，手动打开仍走 Electron 的菜单和快捷键。
+        if (!isDev || !DevToolsManager.enable || !WindowConfig.alwaysOpenDevTools) {
             return
         }
         this.getOrCreateWindow(name, win)

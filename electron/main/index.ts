@@ -156,6 +156,7 @@ async function createWindow() {
     if (hasSplashWindow) {
         AppRuntime.splashWindow = new BrowserWindow({
             title: AppConfig.title,
+            show: false,
             width: 600,
             height: 350,
             transparent: false,
@@ -164,11 +165,13 @@ async function createWindow() {
             hasShadow: true,
             skipTaskbar: true,
         })
-        rendererLoadPath(AppRuntime.splashWindow, 'splash.html')
+        const splash = AppRuntime.splashWindow
+        splash.once('ready-to-show', () => splash.showInactive())
+        rendererLoadPath(splash, 'splash.html')
     }
     const settings = await ConfigMain.all()
     AppRuntime.mainWindow = new BrowserWindow({
-        show: true,
+        show: false,
         title: AppConfig.title,
         ...(!isPackaged ? {icon} : {}),
         frame: false,
@@ -223,27 +226,42 @@ async function createWindow() {
         executeHooks(AppRuntime.mainWindow, 'LeaveFullScreen')
     })
 
-    rendererLoadPath(AppRuntime.mainWindow, 'index.html')
-    DevToolsManager.register('Main', AppRuntime.mainWindow)
+    const main = AppRuntime.mainWindow
+    DevToolsManager.register('Main', main)
 
-    AppRuntime.mainWindow.webContents.on('did-finish-load', () => {
-        if (hasSplashWindow) {
-            setTimeout(() => {
-                try {
-                    AppRuntime.splashWindow?.close()
-                    AppRuntime.splashWindow = null
-                } catch (e) {}
-            }, 1000)
-        }
+    // did-finish-load 可能早于首个路由渲染。等待主界面绘制，加载失败或超时也要能操作窗口。
+    const closeSplash = () => {
+        const splash = AppRuntime.splashWindow
+        AppRuntime.splashWindow = null
+        if (splash && !splash.isDestroyed()) splash.close()
+    }
+    let revealed = false
+    const revealMain = () => {
+        if (revealed || main.isDestroyed()) return
+        revealed = true
+        clearTimeout(fallback)
+        main.show()
+        main.focus()
+        closeSplash()
+    }
+    const fallback = setTimeout(revealMain, 15000)
+    main.once('closed', () => {
+        clearTimeout(fallback)
+        closeSplash()
+    })
+    main.webContents.ipc.once('main:painted', revealMain)
+    main.webContents.on('did-fail-load', (_event, code, _message, _url, isMainFrame) => {
+        if (isMainFrame && code !== -3 && AppRuntime.splashWindow) revealMain()
+    })
+    main.webContents.on('did-finish-load', () => {
         Page.ready('main')
         DevToolsManager.autoShow(AppRuntime.mainWindow)
         if (isMac) {
             app.dock.show()
             app.focus({steal: true})
         }
-        AppRuntime.mainWindow.show()
-        AppRuntime.mainWindow.focus()
     })
+    rendererLoadPath(main, 'index.html')
     AppRuntime.mainWindow.webContents.setWindowOpenHandler(({url}) => {
         if (url.startsWith('https:')) shell.openExternal(url)
         return {action: 'deny'}

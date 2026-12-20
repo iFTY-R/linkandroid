@@ -1,5 +1,5 @@
 export const WindowConfig = {
-    alwaysOpenDevTools: true,
+    alwaysOpenDevTools: process.env.LINKANDROID_OPEN_DEVTOOLS === '1',
     minWidth: 1100,
     minHeight: 680,
     initWidth: 1100,

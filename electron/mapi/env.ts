@@ -14,7 +14,7 @@ export const AppEnv = {
 
 export const AppRuntime = {
     fileHubRoot: null as string,
-    splashWindow: null as BrowserWindow,
+    splashWindow: null as BrowserWindow | null,
     mainWindow: null as BrowserWindow,
     windows: {} as Record<string, BrowserWindow>,
 }
