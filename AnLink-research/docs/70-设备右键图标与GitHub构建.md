@@ -22,6 +22,12 @@
 
 新工作流单独通过 actionlint 1.7.7。四份 YAML 均可解析，联合检查时该版工具无法识别三份旧流程的 windows-11-arm 标签。用临时文件验证 PowerShell 校验步骤，完整目录通过，缺少 app.asar、安装包缺失、ffprobe.exe 为空均触发失败。第 69 章的产品标识、更新渠道和外部服务仍需单独配置。
 
+## 2026-12-20 GitHub Releases 正式发布
+
+Windows x64 安装包已公开发布，发布时标记为 Latest。原标签 `v2.7.0` 指向 `8a576a8`，本次使用 `v2.7.0-ifty.1` 指向实际构建提交 `63c5ffc`。应用内版本为 2.7.0。[发布页与中文说明](https://github.com/iFTY-R/linkandroid/releases/tag/v2.7.0-ifty.1) · [直接下载安装包](https://github.com/iFTY-R/linkandroid/releases/download/v2.7.0-ifty.1/LinkAndroid-2.7.0-win-setup-x64.exe)
+
+本次通过独立发布任务复用第 5 次构建的制品。校验标签和 ZIP 摘要后，提取原始 EXE 并上传至 Releases。安装包大小为 299,465,249 字节，SHA-256 为 `3dd596285be0e373b5a2291d523d8b87dcad931d5b98252b0fe5a0a6d2a5adc1`。GitHub 返回的附件摘要与上传前计算值一致，公开直链分段下载返回 HTTP 206。日常推送 main 仍按下文流程归档构建制品。[发布任务](https://github.com/iFTY-R/linkandroid/actions/runs/50594828555)
+
 ## 2026-12-20 首次成功构建
 
 GitHub Actions 第 5 次运行从 `main` 的 `63c5ffc` 构建 LinkAndroid 2.7.0，耗时 5 分 3 秒。运行结果为 Success，10 个运行文件和唯一非空的 x64 安装包均通过工作流检查。GitHub 显示一个 286 MB 的制品，按 14 天保留期预计于 2027-01-03 到期。[运行记录与制品](https://github.com/iFTY-R/linkandroid/actions/runs/50588101138#artifacts)
