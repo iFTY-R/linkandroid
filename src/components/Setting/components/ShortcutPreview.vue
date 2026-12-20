@@ -41,6 +41,12 @@ onBeforeUnmount(() => {
     document.removeEventListener('visibilitychange', updateVisibility)
 })
 
+// 截图请求失败和图片解码失败都要清掉旧帧，避免在过期画面上编辑坐标。
+function onFrameError() {
+    frame.value = ''
+    failed.value = true
+}
+
 watch([() => props.deviceId, visible], ([id, showing], _, cleanup) => {
     frame.value = ''
     failed.value = false
@@ -60,8 +66,7 @@ watch([() => props.deviceId, visible], ([id, showing], _, cleanup) => {
             failed.value = false
         } catch {
             if (cancelled) return
-            frame.value = ''
-            failed.value = true
+            onFrameError()
         }
         timer = setTimeout(capture, failed.value ? 3000 : 1000)
     }
@@ -87,7 +92,7 @@ function addAt(event: MouseEvent) {
                 :class="{'cursor-crosshair': editable}"
                 draggable="false"
                 @click="addAt"
-                @error="failed = true; frame = ''"
+                @error="onFrameError"
             />
             <template v-for="item in markers" :key="item.id">
                 <ShortcutDirectionArea
