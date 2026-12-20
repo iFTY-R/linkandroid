@@ -37,6 +37,9 @@ jobs:
       - name: 构建当前提交
         shell: pwsh
         run: |
+          # GitHub 托管机直接使用官方发布源，仅在本次检出中移除开发机的镜像设置。
+          $config = Get-Content .npmrc | Where-Object { $_ -notmatch '^electron(_builder_binaries)?_mirror=' }
+          Set-Content .npmrc -Value $config -Encoding utf8NoBOM
           # 将失败阶段和错误摘要写入检查注释，方便从运行概览定位打包问题。
           $log = Join-Path $env:RUNNER_TEMP 'windows-build.log'
           npm run build 2>&1 | Tee-Object -FilePath $log
@@ -44,9 +47,12 @@ jobs:
           if ($buildExit -ne 0) {
             $lines = Get-Content -LiteralPath $log
             $stage = $lines | Where-Object { $_ -match '^───' } | Select-Object -Last 1
-            $errors = $lines | Where-Object { $_ -match 'error|failed|fatal|not found|cannot|missing|exception|denied|\.go:\d+:' } |
-              Select-Object -First 12
+            $errors = $lines | Where-Object {
+              $_ -notmatch 'duplicate dependency references' -and
+              $_ -match '⨯|\berror\b|failed|fatal|not found|cannot|missing|exception|denied|\.go:\d+:|[A-Z]+_[A-Z]+_FAILED'
+            } | Select-Object -First 12
             if (!$errors) { $errors = $lines | Select-Object -Last 12 }
+            $errors = $errors | ForEach-Object { $_.Substring(0, [Math]::Min(400, $_.Length)) }
             $summary = (@($stage) + $errors -join ' ') -replace '%', '%25'
             Write-Host "::error title=Windows x64::$($summary.Substring(0, [Math]::Min(3000, $summary.Length)))"
             exit $buildExit
