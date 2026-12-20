@@ -20,4 +20,16 @@
 
 ## 验证边界
 
-新工作流单独通过 actionlint 1.7.7。四份 YAML 均可解析，联合检查时该版工具无法识别三份旧流程的 windows-11-arm 标签。用临时文件验证 PowerShell 校验步骤，完整目录通过，缺少 app.asar、安装包缺失、ffprobe.exe 为空均触发失败。尚待推送后在 GitHub 执行首次打包，下载实际安装包并验收安装、启动和运行资源。第 69 章的产品标识、更新渠道和外部服务仍需单独配置。
+新工作流单独通过 actionlint 1.7.7。四份 YAML 均可解析，联合检查时该版工具无法识别三份旧流程的 windows-11-arm 标签。用临时文件验证 PowerShell 校验步骤，完整目录通过，缺少 app.asar、安装包缺失、ffprobe.exe 为空均触发失败。第 69 章的产品标识、更新渠道和外部服务仍需单独配置。
+
+## 2026-12-20 首次成功构建
+
+GitHub Actions 第 5 次运行从 `main` 的 `63c5ffc` 构建 LinkAndroid 2.7.0，耗时 5 分 3 秒。运行结果为 Success，10 个运行文件和唯一非空的 x64 安装包均通过工作流检查。GitHub 显示一个 286 MB 的制品，按 14 天保留期预计于 2027-01-03 到期。[运行记录与制品](https://github.com/iFTY-R/linkandroid/actions/runs/50588101138#artifacts)
+
+登录 GitHub 后下载压缩包，解压得到按项目配置命名的 `LinkAndroid-2.7.0-win-setup-x64.exe`。GitHub 显示的制品 ZIP 的 SHA-256 为 `b9efdc68f79f7f1510006cedc41965cc57bc6f98494d932615db6b0d2287c31b`。本次验收覆盖云端构建、文件检查与上传。安装、升级和安装后首次投屏仍待实机验证。
+
+| 运行 | 现象与处理 |
+| --- | --- |
+| 第 1～2 次 | 首次检查只显示退出码 1。增加错误摘要后，定位到 Prettier 删除了快捷键预览中内联事件的语句分隔符，Vue 编译失败。改为调用脚本函数后，167 个 Vue 组件通过格式化后的模板编译检查。 |
+| 第 3～4 次 | 第 3 次在 electron-builder 阶段失败，依赖列表挤占了报错摘要。对单行限长、过滤依赖列表，并在托管机使用官方源。第 4 次明确报错缺少 GitHub 发布令牌。 |
+| 第 5 次 | 工作流设置 `LINKANDROID_ARTIFACT_ONLY=1`，打包器使用 `--publish never`，由 Actions 负责归档。仓库仅授予工作流内容读取权限。 |
