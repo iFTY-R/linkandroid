@@ -82,13 +82,13 @@ async function togglePreview() {
 }
 
 const deviceIP = computed(() => {
-    if (props.record.type !== EnumDeviceType.WIFI) return ''
+    if (!isIPWithPort(props.record.id)) return ''
     const parsed = parseIPPort(props.record.id)
     return parsed.ip
 })
 
 const deviceGroups = computed(() => {
-    return deviceStore.groups.filter((g) => g.deviceIds.includes(props.record.id))
+    return deviceStore.groups.filter((g) => deviceStore.inGroup(g, props.record))
 })
 
 const groupNames = computed(() => deviceGroups.value.map((group) => group.name).join(', ') || t('device.ungrouped'))
@@ -538,14 +538,14 @@ const onEditName = async (device: DeviceRecord, name: string) => {
                             <template #content>
                                 <DeviceActionDisconnect
                                     v-if="
-                                        record.type === EnumDeviceType.WIFI &&
+                                        isIPWithPort(record.id) &&
                                         record.status === EnumDeviceStatus.CONNECTED
                                     "
                                     :device="record"
                                 />
                                 <DeviceActionConnect
                                     v-if="
-                                        record.type === EnumDeviceType.WIFI &&
+                                        isIPWithPort(record.id) &&
                                         record.status === EnumDeviceStatus.DISCONNECTED
                                     "
                                     :device="record"
@@ -562,7 +562,7 @@ const onEditName = async (device: DeviceRecord, name: string) => {
                                         })
                                     "
                                 />
-                                <DeviceActionWifiOff v-if="record.type === EnumDeviceType.WIFI" :device="record" />
+                                <DeviceActionWifiOff v-if="isIPWithPort(record.id)" :device="record" />
                                 <DeviceActionMirrorApp :device="record" @mirror-app="emit('mirror-app')" />
                                 <DeviceActionMirrorCamera :device="record" @camera="emit('camera')" />
                                 <DeviceActionMirrorOTG v-if="record.type === EnumDeviceType.USB" :device="record" />

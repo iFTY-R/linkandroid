@@ -6,10 +6,10 @@ import {t} from '../../lang'
 import {scrcpyCapabilities} from '../../lib/scrcpyCapabilities'
 import {frameRates} from '../../lib/mirrorQuality'
 import {useDeviceStore} from '../../store/modules/device'
-import {DeviceRecord, EnumDeviceType} from '../../types/Device'
+import {DeviceRecord} from '../../types/Device'
 import {Dialog} from '../../lib/dialog'
 import {mapError} from '../../lib/error'
-import {parseIPPort} from '../../lib/linkandroid'
+import {isIPWithPort, parseIPPort} from '../../lib/linkandroid'
 import DeviceAudioInfo from './DeviceAudioInfo.vue'
 
 const deviceStore = useDeviceStore()
@@ -59,6 +59,7 @@ const maxFpsOptions = computed(() => {
     return [{label: t('device.emptyConfigPlaceholder'), value: ''}, ...presets]
 })
 const device = ref<DeviceRecord | null>(null)
+const editableAddress = computed(() => !!device.value && isIPWithPort(device.value.id))
 const infoColumns = [
     {
         title: t('device.fieldName'),
@@ -92,8 +93,9 @@ const show = (record: DeviceRecord) => {
     formData.value.windowBorderless = record.setting?.windowBorderless || ''
     // 保留继承标记，后续修改默认布局时旧设备也能跟随。
     formData.value.mirrorWindowMode = record.setting?.mirrorWindowMode || ''
-    formData.value.port = record.type === EnumDeviceType.WIFI ? String(parseIPPort(record.id).port) : ''
-    formData.value.host = record.type === EnumDeviceType.WIFI ? parseIPPort(record.id).ip : ''
+    const address = editableAddress.value ? parseIPPort(record.id) : undefined
+    formData.value.port = address ? String(address.port) : ''
+    formData.value.host = address?.ip || ''
     visible.value = true
     scrcpyCapabilities().then((client) => {
         panelSupported.value = !!client?.panel
@@ -107,14 +109,14 @@ const doSubmit = async () => {
     // 固定本次提交的卡片和设置，异步切换地址期间不再读取表单。
     const target = device.value
     const {host, port, ...settings} = formData.value
-    if (target.type === EnumDeviceType.WIFI && !/^\d+$/.test(port.trim())) {
+    if (editableAddress.value && !/^\d+$/.test(port.trim())) {
         Dialog.tipError(t('device.addressInvalid'))
         return
     }
     submitting.value = true
     const loadingTip = Dialog.loadingOn(t('device.connecting'))
     try {
-        if (target.type === EnumDeviceType.WIFI) {
+        if (editableAddress.value) {
             await deviceStore.updateNetworkPort(target, host.trim(), Number(port), settings)
         } else {
             await deviceStore.updateSetting(target.id, settings)
@@ -171,7 +173,7 @@ defineExpose({
                     <div class="font-bold text-xl mb-3">
                         {{ $t('device.title') }}
                     </div>
-                    <div v-if="device?.type === EnumDeviceType.WIFI" class="flex mb-3">
+                    <div v-if="editableAddress" class="flex mb-3">
                         <div class="flex-grow">
                             <div>{{ $t('device.ipAddress') }}</div>
                             <div class="text-gray-400 text-xs">{{ $t('device.wirelessIpChangeHint') }}</div>
@@ -180,7 +182,7 @@ defineExpose({
                             <a-input v-model="formData.host" style="width: 16rem" />
                         </div>
                     </div>
-                    <div v-if="device?.type === EnumDeviceType.WIFI" class="flex mb-3">
+                    <div v-if="editableAddress" class="flex mb-3">
                         <div class="flex-grow">
                             <div>{{ $t('device.port') }}</div>
                             <div class="text-gray-400 text-xs">{{ $t('device.wirelessPortChangeHint') }}</div>

@@ -143,6 +143,7 @@ const doConnect = async () => {
     }
 
     const run = async () => {
+        let pairedGuid: string | undefined
         if (!paired.value) {
             stage.value = 'pair'
             startDeadline(60000)
@@ -151,7 +152,8 @@ const doConnect = async () => {
                 controller.stop()
                 return
             }
-            await controller.result()
+            const result = await controller.result()
+            pairedGuid = /\[guid=([^\]\s]+)\]/i.exec(result)?.[1] || ''
             controller = undefined
             if (cancelled) return
             paired.value = true
@@ -160,16 +162,16 @@ const doConnect = async () => {
 
         stage.value = 'connect'
         startDeadline(30000)
-        await adb.connect(ip, Number(port))
+        const connectedId = await adb.connect(ip, Number(port), pairedGuid, () => cancelled)
         if (cancelled) return
 
-        // ADB 命令完成后设备可能仍在上线。只接受本次地址的实时枚举结果。
+        // 复用自动连接时，ADB 枚举的标识是服务全名。
         stage.value = 'check'
         const maxChecks = 10
         for (let attempt = 1; attempt <= maxChecks; attempt++) {
             const devices = await adb.devices()
             if (cancelled) return
-            const device = devices.find((entry: {id: string}) => entry.id === target)
+            const device = devices.find((entry: {id: string}) => entry.id === connectedId)
             if (device?.type === 'device') {
                 Dialog.tipSuccess(t('device.connectSuccessShort'))
                 hide()

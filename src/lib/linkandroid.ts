@@ -14,6 +14,11 @@ export function isIPWithPort(ip: string) {
     return regex.test(ip)
 }
 
+/** 无线调试自动发现的服务名可直接作为 ADB 目标，但不能拆成 IP 和端口。 */
+export function isAdbMdns(id: string) {
+    return /\._adb-tls-connect\._tcp\.?$/i.test(id)
+}
+
 /** 连接端口和配对端口独立校验，允许带前导零的五位以内端口。 */
 export function validPort(value: string) {
     return /^\d{1,5}$/.test(value) && Number(value) > 0 && Number(value) <= 65535

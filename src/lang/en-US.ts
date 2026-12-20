@@ -605,7 +605,7 @@ const messages: Messages = {
         'Port 5037 is occupied by process {owner}{where}. It is not this app built-in adb; it may be another adb version, an emulator or a phone manager tool. Please close it and retry.',
     'device.diagnoseUnknownProcess': 'unknown process',
     'device.diagnoseDevicesNone': 'No devices',
-    'device.diagnoseDevicesSummary': 'Online devices: {online} / {total}',
+    'device.diagnoseDevicesSummary': 'Online ADB connections {online} / {total}',
     'device.diagnoseDevicesFailed': 'Failed to get device list',
     'device.dimWhenMirror': 'Turn off screen when mirroring',
     'device.disconnect': 'Disconnect',

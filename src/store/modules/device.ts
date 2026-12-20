@@ -10,11 +10,12 @@ import {enumerationIssue, hostIssue, inspectStartup, localServiceIssue} from '..
 import {pasteToDevice} from '../../lib/deviceClipboard'
 import {runPanelAction} from '../../lib/devicePanel'
 import {encodeDevicePreview} from '../../lib/devicePreviewFrame'
-import {toggleDeviceRecording} from '../../lib/deviceRecording'
+import {recordingSessions, toggleDeviceRecording} from '../../lib/deviceRecording'
 import {mapError} from '../../lib/error'
 import {mirrorFailureHint} from '../../lib/videoFailure'
 import {clearMirrorHost, mergedHost, mergedRect, mirrorHosts, offlineMirrorHost} from '../../lib/mirrorHosts'
-import {isIPWithPort, parseIPPort} from '../../lib/linkandroid'
+import {isAdbMdns, isIPWithPort, parseIPPort} from '../../lib/linkandroid'
+import {createWirelessResolver, wirelessProfiles} from '../../lib/wirelessTransports'
 import {audioOptions, audioSession, sessionAudioArgs} from '../../lib/mirrorAudio'
 import {appendWifiStayAwake, canSetDecoder, hardwareDecodeKey, scrcpyCapabilities, shortcutModifier} from '../../lib/scrcpyCapabilities'
 import {connectionQuality, maxSizes} from '../../lib/mirrorQuality'
@@ -65,6 +66,9 @@ const getEmptySetting = () => {
 }
 
 const deviceRuntime = ref<Map<string, DeviceRuntime>>(new Map())
+const resolveWireless = createWirelessResolver()
+const routeInUse = (id: string) =>
+    hasActiveMirror(id) || !!deviceRuntime.value.get(id)?.cameraController || recordingSessions.has(id) || mirrorLaunchInFlight.has(id)
 // 允许切换期间继续操作，只有最后一条请求可以结束忙态并提示错误。
 const windowRequests = new WeakMap<ShellController, number>()
 const setting = useSettingStore()
@@ -667,7 +671,7 @@ export const deviceStore = defineStore('device', {
             for (const d of res || []) {
                 data.push({
                     id: d.id,
-                    type: isIPWithPort(d.id) ? EnumDeviceType.WIFI : EnumDeviceType.USB,
+                    type: isIPWithPort(d.id) || isAdbMdns(d.id) ? EnumDeviceType.WIFI : EnumDeviceType.USB,
                     name: d.model?.replace(/^model:/, '') || d.id,
                     raw: d,
                     status: createDeviceStatus(d),
@@ -714,25 +718,30 @@ export const deviceStore = defineStore('device', {
                     throw e
                 }
             }
-            let changed = false
-            // 将新设备加入到列表中
-            for (const device of connectedDevices) {
-                let record = this.records.find((record) => record.id === device.id)
-                if (!record) {
-                    record = {
-                        id: device.id,
-                        type: device.type,
-                        name: device.name,
-                        raw: device.raw,
-                        status: createDeviceStatus(device),
-                        runtime: getDeviceRuntime(device),
-                        screenshot: null,
-                        setting: getEmptySetting(),
-                    }
-                    this.records.unshift(record)
-                    changed = true
-                }
+            await resolveWireless(connectedDevices)
+            // 刷新时先确定设备和线路归属，再创建运行态和持久化记录。所有页面共用 records。
+            const {profiles, changed: identityChanged} = wirelessProfiles(this.records, connectedDevices, routeInUse)
+            const current = new Set(this.records)
+            const next = new Set(profiles)
+            let changed = identityChanged || current.size !== next.size
+            for (const record of this.records) {
+                if (next.has(record)) continue
+                this.stopAllMirrors(record)
+                clearMirrorHost(record.id)
+                stopDeviceManage(record.id)
+                deleteDeviceRuntime(record)
+                tailAttempts.delete(record.id)
+                changed = true
             }
+            for (const record of profiles) {
+                if (current.has(record)) continue
+                record.status = createDeviceStatus(record)
+                record.runtime = getDeviceRuntime(record)
+                record.setting ||= getEmptySetting()
+                record.screenshot = null
+                changed = true
+            }
+            if (changed) this.records = profiles
             // 设置已连接的设备状态
             // adb 会把 offline / unauthorized / recovery 等条目也列出来，这些设备无法正常使用
             //（预览进程必然启动失败），只把真正就绪的设备当作已连接，其余按已断开展示
@@ -743,8 +752,19 @@ export const deviceStore = defineStore('device', {
                 // 授权状态只属于本轮枚举，拔线后立即清除，避免沿用旧配置里的状态。
                 runtime.value.adbState = live?.raw.type
                 if (live && !isSeedConnectedDevice(record)) {
+                    if (record.type !== live.type) {
+                        record.type = live.type
+                        changed = true
+                    }
+                    // 修复旧版按错位列生成的默认名称，保留用户设置的别名。
+                    const shiftedName = record.name === record.raw?.model && record.name?.startsWith('device:')
+                    if (live.raw.model && (record.name === record.id || shiftedName)) {
+                        record.name = live.name
+                        changed = true
+                    }
                     // 部分旧记录只有 id 和别名，首次发现时补齐原始设备信息。
                     record.raw ||= {id: record.id}
+                    if (toRaw(record.raw) === live.raw) record.raw = {...record.raw}
                     // 设备授权前后的列数不同，合并前清理上一轮前移的传输编号。
                     for (const key of ['path', 'product', 'model', 'device', 'transportId']) {
                         if (/^transport_id:\d+$/.test(String(record.raw[key]))) delete record.raw[key]
@@ -853,7 +873,7 @@ export const deviceStore = defineStore('device', {
             }
         },
         async updateNetworkPort(device: DeviceRecord, host: string, port: number, settings?: Partial<DeviceSetting>) {
-            if (device.type !== EnumDeviceType.WIFI) return
+            if (device.type !== EnumDeviceType.WIFI || !isIPWithPort(device.id)) return
             const oldId = device.id
             const newId = `${host}:${port}`
             if (!isIPWithPort(newId)) throw new Error(t('device.addressInvalid'))
@@ -865,7 +885,9 @@ export const deviceStore = defineStore('device', {
 
             const change = async () => {
                 await refreshChain
-                if (this.records.some((item) => item.id === newId)) throw new Error(t('device.addressConflict'))
+                if (this.records.some((item) => item.id === newId || item.wirelessRoutes?.some((route) => route.id === newId))) {
+                    throw new Error(t('device.addressConflict'))
+                }
                 if (!this.records.includes(device) || device.id !== oldId) throw new Error(t('device.addressChanged'))
                 const old = parseIPPort(oldId)
                 const wasOnline = device.status === EnumDeviceStatus.CONNECTED
@@ -1557,7 +1579,7 @@ export const deviceStore = defineStore('device', {
             // 一次读取保留未设置与显式 8M 的区别，避免首次投屏把旧默认值写入新配置。
             const config = await $mapi.config.all()
             const wireless =
-                device.type === EnumDeviceType.WIFI || isIPWithPort(device.id) || device.id.includes('_adb-tls-connect')
+                device.type === EnumDeviceType.WIFI || isIPWithPort(device.id) || isAdbMdns(device.id)
             const quality = connectionQuality(
                 wireless,
                 config[wireless ? 'Device.wifiQuality' : 'Device.usbQuality'],
@@ -1715,12 +1737,20 @@ export const deviceStore = defineStore('device', {
             this.groups.splice(idx, 1)
             this.syncGroups()
         },
+        // 兼容按旧线路 ID 保存的分组。取消勾选时同步解除该设备所有已确认线路的关联。
+        inGroup(group: DeviceGroup, device: DeviceRecord) {
+            return group.deviceIds.includes(device.id) ||
+                !!device.wirelessRoutes?.some((route) => group.deviceIds.includes(route.id))
+        },
         async setDeviceGroups(deviceId: string, groupIds: string[]) {
+            const device = this.records.find((record) => record.id === deviceId)
+            if (!device) return
+            const ids = new Set([deviceId, ...(device.wirelessRoutes || []).map((route) => route.id)])
             for (const group of this.groups) {
-                const hasDevice = group.deviceIds.includes(deviceId)
+                const hasDevice = this.inGroup(group, device)
                 const shouldHave = groupIds.includes(group.id)
                 if (hasDevice && !shouldHave) {
-                    group.deviceIds = group.deviceIds.filter((id) => id !== deviceId)
+                    group.deviceIds = group.deviceIds.filter((id) => !ids.has(id))
                 } else if (!hasDevice && shouldHave) {
                     group.deviceIds.push(deviceId)
                 }

@@ -7,7 +7,7 @@ import {GlobalEvent} from '../lib/event'
 import {deviceDisplayStatus, type ConnectionRequest} from '../lib/connectionIssue'
 import {enumerationIssue, localServiceIssue, startupIssue} from '../lib/connectionDiagnostics'
 import {mapError} from '../lib/error'
-import {parseDisplayOverride, parseIPPort} from '../lib/linkandroid'
+import {isIPWithPort, parseDisplayOverride, parseIPPort} from '../lib/linkandroid'
 import {useDeviceStore} from '../store/modules/device'
 import {activeTransfers} from '../store/modules/transfers'
 import {DeviceRecord, EnumDeviceStatus, EnumDeviceType} from '../types/Device'
@@ -165,7 +165,7 @@ const batchActionType = ref<string>('')
 
 const selectedCount = computed(() => selectedDeviceIds.value.size)
 
-// 筛选仅隐藏卡片，删除设备或修改网络地址才移除失效勾选。
+// 搜索和分组筛选保留勾选，移除设备、改地址或合并重复线路时清理失效目标。
 watch(
     () => deviceStore.records.map((record) => record.id),
     (ids) => {
@@ -210,15 +210,16 @@ const doSelectAll = () => {
     }
 }
 
-type BatchTarget = {device: DeviceRecord; id: string}
+type BatchTarget = {device: DeviceRecord; id: string; connectedId?: string}
 
 /** 单卡投屏按钮是开关，批量启动只处理尚未投屏的设备。 */
-const runBatchTarget = async ({device, id}: BatchTarget, action: string, path: string | null) => {
+const runBatchTarget = async (target: BatchTarget, action: string, path: string | null) => {
+    const {device, id} = target
     if (device.id !== id || !deviceStore.records.includes(device)) return false
     if (action === 'connect') {
-        if (device.type !== EnumDeviceType.WIFI || device.status !== EnumDeviceStatus.DISCONNECTED) return false
+        if (device.type !== EnumDeviceType.WIFI || !isIPWithPort(id) || device.status !== EnumDeviceStatus.DISCONNECTED) return false
         const {ip, port} = parseIPPort(id)
-        await window.$mapi.adb.connect(ip, port)
+        target.connectedId = await window.$mapi.adb.connect(ip, port)
         return true
     }
     if (device.status !== EnumDeviceStatus.CONNECTED) return false
@@ -246,11 +247,10 @@ const runBatch = async (targets: BatchTarget[], action: string, path: string | n
     if (action === 'connect') {
         // 连接命令返回后重新枚举，拒绝授权或已移除的设备不能计入成功数。
         await deviceStore.refresh()
-        const count = completed.filter(
-            ({device, id}) =>
-                device.id === id &&
-                deviceStore.records.includes(device) &&
-                device.status === EnumDeviceStatus.CONNECTED,
+        const connected = new Set(completed.map((target) => target.connectedId))
+        const count = deviceStore.records.filter((record) =>
+            record.status === EnumDeviceStatus.CONNECTED &&
+            (connected.has(record.id) || record.wirelessRoutes?.some((route) => connected.has(route.id))),
         ).length
         if (count) Dialog.tipSuccess(t('device.batchConnectSuccess', {count}))
         else failures.unshift(t('device.batchConnectFailed'))
@@ -288,7 +288,7 @@ const filterRecords = computed(() => {
         // Group filter
         if (filterGroupId.value) {
             const group = deviceStore.groups.find((g) => g.id === filterGroupId.value)
-            if (!group || !group.deviceIds.includes(r.id)) {
+            if (!group || !deviceStore.inGroup(group, r)) {
                 return false
             }
         }

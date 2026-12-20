@@ -20,7 +20,8 @@ const groupOptions = computed(() => {
 
 const show = (id: string) => {
     deviceId.value = id
-    selectedGroupIds.value = deviceStore.groups.filter((g) => g.deviceIds.includes(id)).map((g) => g.id)
+    const device = deviceStore.records.find((record) => record.id === id)
+    selectedGroupIds.value = deviceStore.groups.filter((g) => device && deviceStore.inGroup(g, device)).map((g) => g.id)
     visible.value = true
 }
 onMounted(() => {

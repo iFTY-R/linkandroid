@@ -3,6 +3,7 @@ import {computed} from 'vue'
 import {useDeviceStore} from '../../store/modules/device'
 import type {DeviceRecord, MirrorWindowAction} from '../../types/Device'
 import {EnumDeviceType} from '../../types/Device'
+import {isIPWithPort} from '../../lib/linkandroid'
 import type {ConnectionRequest} from '../../lib/connectionIssue'
 import DeviceActionWifiOn from './DeviceActionWifiOn.vue'
 import DeviceActionWifiOff from './DeviceActionWifiOff.vue'
@@ -75,7 +76,7 @@ const actions: MirrorWindowAction[] = [
                     :device="device"
                     @connect="emit('connection-request', {device: $event, mode: 'switchUsb', sourceId: device.id})"
                 />
-                <DeviceActionWifiOff v-else-if="device.type === EnumDeviceType.WIFI" :device="device" />
+                <DeviceActionWifiOff v-else-if="isIPWithPort(device.id)" :device="device" />
             </template>
         </DeviceMenu>
     </div>

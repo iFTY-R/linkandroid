@@ -17,6 +17,7 @@ import {previewFile} from './preview'
 import {checkBackupDirectory, readBackupSerial, removeBackupEntry, scanBackupDirectory} from './backup'
 import type {BackupEntry} from '../../../src/types/Backup'
 import {startPair} from './pair'
+import {existingWirelessTarget} from './wireless'
 import {tailscaleDevices} from './tailscale'
 
 let client = null
@@ -72,7 +73,20 @@ const spawnShell = async (
 }
 
 const devices = async () => {
-    return (await getClient()).listDevicesWithPaths()
+    const rows = await (await getClient()).listDevicesWithPaths()
+    // 无线连接通常没有 usb 路径，adbkit 按固定列拆分会把 device: 当成 model:。
+    return rows.map((row) => {
+        const fields = [row.path, row.product, row.model, row.device, row.transportId]
+        const field = (prefix: string) => fields.find((value) => value?.startsWith(prefix))
+        return {
+            ...row,
+            path: field('usb:'),
+            product: field('product:'),
+            model: field('model:'),
+            device: field('device:'),
+            transportId: field('transport_id:'),
+        }
+    })
 }
 
 const shell = async (id: string, command: string) => {
@@ -81,8 +95,13 @@ const shell = async (id: string, command: string) => {
     return res.toString()
 }
 
-const connect = async (host: string, port?: number) => {
+const connect = async (host: string, port = 5555, pairedGuid?: string, cancelled?: () => boolean) => {
+    const target = `${host}:${port}`
+    const existing = await existingWirelessTarget(await getBinPath(), target, {pairedGuid})
+    if (existing) return existing
+    if (cancelled?.()) throw new Error('Connection cancelled')
     await (await getClient()).connect(host, port)
+    return target
 }
 
 const disconnect = async (host: string, port?: number) => {

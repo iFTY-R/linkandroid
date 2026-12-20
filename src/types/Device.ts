@@ -84,11 +84,16 @@ export type ShellController = {
     resizeMirrorHost?: (mode: MirrorHostMode, rect: MirrorRect) => Promise<void>
 }
 
+/** 历史线路只保存连接参数与原有偏好，不持有控制器、截图或嵌套线路。 */
+export type WirelessRoute = Pick<DeviceRecord, 'id' | 'name' | 'type' | 'raw' | 'setting' | 'tailscaleNodeId'>
+
 export type DeviceRecord = {
     id: string
     type: EnumDeviceType
     name: string | null
     raw: DeviceRaw
+    wirelessSerial?: string
+    wirelessRoutes?: WirelessRoute[]
     /** 仅在用户开启上线重连时保存，防止地址复用后连接另一台设备。 */
     tailscaleNodeId?: string
 

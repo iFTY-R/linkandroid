@@ -109,7 +109,9 @@ export function useDeviceOrder(records: ComputedRef<DeviceRecord[]>) {
             const live = new Set(current.map(({id}) => id))
             const changes = new Map<string, string>()
             for (const {id, device} of previous) {
-                if (!live.has(id)) changes.set(id, live.has(device.id) ? device.id : '')
+                if (live.has(id)) continue
+                const owner = current.find((entry) => entry.device.wirelessRoutes?.some((route) => route.id === id))
+                changes.set(id, owner?.id || (live.has(device.id) ? device.id : ''))
             }
             if (!changes.size) return
             const migrate = (ids: string[]) => [...new Set(ids.map((id) => changes.get(id) ?? id).filter(Boolean))]

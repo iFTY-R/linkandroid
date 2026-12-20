@@ -598,7 +598,7 @@ const messages: Messages = {
         '端口 5037 被进程 {owner}{where} 占用，该进程不是本软件内置的 adb，可能是其它 adb 版本、模拟器或手机管理工具，请关闭后重试。',
     'device.diagnoseUnknownProcess': '未知进程',
     'device.diagnoseDevicesNone': '无设备',
-    'device.diagnoseDevicesSummary': '在线设备: {online} / {total}',
+    'device.diagnoseDevicesSummary': 'ADB 在线连接数 {online} / {total}',
     'device.diagnoseDevicesFailed': '无法获取设备列表',
     'device.dimWhenMirror': '投屏时关闭屏幕',
     'device.disconnect': '断开连接',

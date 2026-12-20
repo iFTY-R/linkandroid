@@ -7,6 +7,7 @@ import {promisify} from 'node:util'
 import {resolveAdbBin} from '../../lib/env'
 import {parseAdbDevices} from './list'
 import {startPair} from './pair'
+import {existingWirelessTarget} from './wireless'
 
 const {Bonjour} = bonjourPkg
 const run = promisify(execFile)
@@ -14,7 +15,7 @@ const activeScanners = new Map<string, AbortController>()
 const pairingTypes = ['adb-tls-pairing', '_adb-tls-pairing._tcp']
 const connectTypes = ['adb-tls-connect', '_adb-tls-connect._tcp']
 
-type Endpoint = {address: string; port: number}
+type Endpoint = {address: string; port: number; service: string}
 
 class MonitorError extends Error {
     constructor(
@@ -51,7 +52,7 @@ function matchService(output: string, type: string, target: {name?: string; addr
         const [address, value, extra] = endpoint.split(':')
         if (extra !== undefined || !net.isIPv4(address) || (target.address && target.address !== address)) continue
         const port = Number(value)
-        if (Number.isInteger(port) && port > 0 && port <= 65535) return {address, port}
+        if (Number.isInteger(port) && port > 0 && port <= 65535) return {address, port, service: name}
     }
 }
 
@@ -90,7 +91,7 @@ async function discover(
                     (addr) => net.isIP(addr) === 4 && (!target.address || addr === target.address),
                 )
                 if (address && Number.isInteger(service.port) && service.port > 0 && service.port <= 65535) {
-                    found.resolve({address, port: service.port})
+                    found.resolve({address, port: service.port, service: service.name})
                 }
             })
             browser.on('error', () => console.error('[Main] adb scanner MDNS_ERROR'))
@@ -118,9 +119,12 @@ async function pairDevice(bin: string, address: Endpoint, code: string, signal: 
     }
 }
 
-/** connect 的退出码和配对端口均不足以证明目标就绪，只接受连接广播的精确 IP:端口。 */
+/** 扫码时保留连接广播的实例名，ADB 自动上线后无需再创建 IP 传输。 */
 async function connectDevice(bin: string, endpoint: Endpoint, signal: AbortSignal) {
     const target = `${endpoint.address}:${endpoint.port}`
+    const existing = await existingWirelessTarget(bin, target, {service: endpoint.service, signal})
+    if (existing) return existing
+    signal.throwIfAborted()
     const options = {windowsHide: true, signal, encoding: 'utf8' as const}
     const {stdout, stderr} = await run(bin, ['connect', target], options)
     const output = stdout + '\n' + stderr
@@ -132,7 +136,7 @@ async function connectDevice(bin: string, endpoint: Endpoint, signal: AbortSigna
             const listing = await run(bin, ['devices', '-l'], options)
             signal.throwIfAborted()
             state = parseAdbDevices(listing.stdout).find((device) => device.id === target)?.type
-            if (state === 'device') return
+            if (state === 'device') return target
             if (state === 'unauthorized') throw issue(state)
             // ADB 在 TLS 建连时可能短暂 offline，允许同一目标恢复。
             await delay(400, undefined, {signal})
@@ -178,10 +182,10 @@ ipcMain.handle('adb:scannerConnect', async (event, code: string, callbackId: str
         signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
         sendStatus('connecting')
         const endpoint = await discover(bin, connectTypes, signal, {address: device.address})
-        await connectDevice(bin, endpoint, signal)
+        const id = await connectDevice(bin, endpoint, signal)
         signal.throwIfAborted()
         sendStatus('connected')
-        return {success: true, device: endpoint}
+        return {success: true, device: {id, address: endpoint.address, port: endpoint.port}}
     } catch (error) {
         let failure = issue(error, pairing)
         if (controller.signal.aborted) failure = new MonitorError('CANCELLED', 'Connection attempt cancelled')

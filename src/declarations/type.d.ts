@@ -501,7 +501,7 @@ type DefsMapi = {
         install: (serial: string, localPath: string) => Promise<void>
         uninstall: (serial: string, packageName: string) => Promise<void>
         listApps: (serial: string) => Promise<any[]>
-        connect: (host: string, port: number) => Promise<void>
+        connect: (host: string, port: number, pairedGuid?: string, cancelled?: () => boolean) => Promise<string>
         disconnect: (host: string, port: number) => Promise<void>
         getDeviceIP: (serial: string) => Promise<string>
         tcpip: (serial: string, port: number) => Promise<number>

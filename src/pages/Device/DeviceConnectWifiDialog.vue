@@ -9,7 +9,6 @@ import {isIPWithPort, parseIPPort, splitConnectionAddress, validPort} from '../.
 import WirelessGuide from './WirelessGuide.vue'
 import {wirelessFailure} from './discovery/wirelessFailure'
 import {handleModalKeydown, useModalFocus} from '../../lib/modalFocus'
-import {EnumDeviceType} from '../../types/Device'
 import DeviceConnectionHelp from './DeviceConnectionHelp.vue'
 import TailscalePicker from './TailscalePicker.vue'
 import KnownDevicePicker from './discovery/KnownDevicePicker.vue'
@@ -62,7 +61,8 @@ function toggleDialog(open: boolean, request?: ConnectionRequest) {
         if (mode === 'switchUsb') sourceId.value = request.sourceId ?? ''
         target.value = device.id
         model.value = device.raw?.model || ''
-        if (device.type === EnumDeviceType.USB) usbId.value = device.id
+        // USB 和自动发现的无线服务都按原始 ADB 标识复查授权。
+        if (!isIPWithPort(device.id)) usbId.value = device.id
         else {
             const {ip, port} = parseIPPort(device.id)
             formData.value = {host: ip, port: String(port)}
@@ -117,7 +117,7 @@ async function doSubmit(switchingUsb = false) {
     const host = formData.value.host.trim()
     const port = formData.value.port.trim() || '5555'
     const usb = usbId.value
-    const id = usb || address()
+    let id = usb || address()
     if (!usb) {
         if (!validPort(port)) {
             validation.value = t('device.invalidConnectionPort')
@@ -165,7 +165,7 @@ async function doSubmit(switchingUsb = false) {
                 await wait(1000)
                 if (cancelled) return
             }
-            await adb.connect(host, Number(port))
+            id = await adb.connect(host, Number(port), undefined, () => cancelled)
             if (cancelled) return
         }
         stage.value = 'check'
