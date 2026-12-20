@@ -59,6 +59,7 @@ jobs:
           }
         env:
           TARGET_ARCH: x64
+          LINKANDROID_ARTIFACT_ONLY: '1'
 
       - name: 核对安装资源与安装包
         shell: pwsh

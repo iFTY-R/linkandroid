@@ -495,4 +495,6 @@ run('cross-env VITE_RELEASE=1 npx vite build');
 // ================================================================
 console.log(`\n─── electron-builder ───`);
 run('node scripts/gen-electron-builder-config.mjs');
-run('npx electron-builder --config _temp/electron-builder-native-config.json');
+// 仅归档安装包的工作流由 Actions 上传制品，禁止打包器在 CI 中自动发布 Release。
+const publishArgs = process.env.LINKANDROID_ARTIFACT_ONLY === '1' ? ' --publish never' : '';
+run(`npx electron-builder --config _temp/electron-builder-native-config.json${publishArgs}`);
