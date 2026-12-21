@@ -3,6 +3,7 @@ import {execFileSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs'
 import {basename, dirname, join, resolve} from 'node:path'
+import {setTimeout as delay} from 'node:timers/promises'
 
 const root = resolve(import.meta.dirname, '../..')
 const lockPath = join(import.meta.dirname, 'windows.lock.json')
@@ -95,36 +96,52 @@ function verify(dir) {
     }
 }
 
+function isInstalled() {
+    try {
+        verify(target)
+        return true
+    } catch {
+        return false
+    }
+}
+
 /** 整目录切换，防止 Windows 占用某个 DLL 时只替换了一端。 */
-function install(bundle, stage) {
+async function install(bundle, stage) {
     verify(bundle)
     mkdirSync(dirname(target), {recursive: true})
     const previous = join(stage, 'previous')
-    if (existsSync(target)) {
+    // 多个开发进程同时校验旧版时，Windows 可能短暂拒绝目录改名。
+    for (let attempt = 0; existsSync(target); attempt++) {
+        if (isInstalled()) return
         try {
             renameSync(target, previous)
+            break
         } catch (error) {
-            throw new Error('无法切换投屏目录，请关闭占用该目录的投屏或 ADB 后重试', {cause: error})
+            if (error.code === 'ENOENT') break
+            if (attempt >= 10 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) {
+                throw new Error('无法切换投屏目录，请关闭占用该目录的投屏或 ADB 后重试', {cause: error})
+            }
+            await delay(100)
         }
     }
     try {
         renameSync(bundle, target)
     } catch (error) {
-        if (existsSync(previous) && !existsSync(target)) renameSync(previous, target)
-        throw error
+        // 同一份发行包并发安装时，只有一个目录能改名成功，其他进程核对胜出的版本。
+        if (!existsSync(target)) {
+            if (existsSync(previous)) renameSync(previous, target)
+            throw error
+        }
     }
     verify(target)
 }
 
-function prepare() {
+async function prepare() {
     if (mode === '--verify') return verify(target)
     if (mode === '--ensure') {
         if (basename(target) !== 'scrcpy') throw new Error('目标目录名必须为 scrcpy')
-        try {
-            return verify(target)
-        } catch (error) {
-            console.log('准备安装锁定版本', error.message)
-        }
+        if (isInstalled()) return
+        console.log('准备安装锁定版本', lock.tag)
     } else if (mode !== '--pin') {
         throw new Error('用法：--ensure [目录] | --verify [目录] | --pin 标签 源码提交 ZIP_SHA256')
     }
@@ -133,7 +150,7 @@ function prepare() {
     try {
         const bundle = unpack(stage)
         if (mode === '--pin') pin(bundle, stage)
-        else install(bundle, stage)
+        else await install(bundle, stage)
     } finally {
         // 保留替换下来的目录以便取回本地附加文件，也允许正在使用的旧程序退出。
         if (existsSync(join(stage, 'previous'))) console.log('旧版投屏资源保存在', join(stage, 'previous'))
@@ -141,5 +158,5 @@ function prepare() {
     }
 }
 
-prepare()
+await prepare()
 console.log('scrcpy', lock.tag, lock.revision, mode === '--pin' ? lockPath : target)
