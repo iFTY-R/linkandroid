@@ -17,10 +17,11 @@
 
 ## 构建与验证
 
-Windows 完整构建在复制 share-binary 后调用 scripts/windows-ime/build.mjs，校验上游源码和工具包，应用 scrcpy.patch，使用 x64 MinGW-w64 和 JDK 编译配套的 scrcpy.exe 与 scrcpy-server。两者应一起部署。开发环境关闭占用该文件的投屏后，可在项目根目录执行以下命令。
+初次验证时使用本地补丁编译客户端和服务端。当前由 Fork 的 GitHub Actions 独立构建，部署流程见[第 82 章](82-scrcpy独立构建与版本维护.md)。在项目根目录执行以下命令安装并核对配套文件。
 
 ```powershell
-node scripts/windows-ime/build.mjs
+node scripts/scrcpy/windows.mjs --ensure
+node scripts/scrcpy/windows.mjs --verify
 ```
 
 | 验证范围 | 结果 |
@@ -30,4 +31,4 @@ node scripts/windows-ime/build.mjs
 | MuMu Android 15 | 只读核对实际焦点屏为 0。另有 5 组焦点判断样例通过，覆盖虚拟屏、单屏和焦点信息缺失 |
 | 项目检查 | Vite 生产构建及两个构建脚本语法检查通过 |
 
-上述字符测试从 Windows 已提交字符开始。实际微软拼音的候选栏位置、整词确认、数字选词、Esc 取消、跨屏缩放、MuMu 内实际输入和剪贴板恢复仍待交互验收。开发目录原有投屏进程占用可执行文件，本次在隔离目录验收。GitHub Actions 尚待运行。
+上述字符测试从 Windows 已提交字符开始。实际微软拼音的候选栏位置、整词确认、数字选词、Esc 取消、跨屏缩放、MuMu 内实际输入和剪贴板恢复仍待交互验收。开发目录原有投屏进程占用可执行文件，本次在隔离目录验收。后续 GitHub Actions 构建和安装包校验记录见[第 82 章](82-scrcpy独立构建与版本维护.md)。
