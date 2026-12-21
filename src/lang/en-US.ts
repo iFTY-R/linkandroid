@@ -863,7 +863,7 @@ const messages: Messages = {
     'device.recordFormatGif': 'GIF',
     'device.recordFormatMp4': 'MP4',
     'device.control.title': 'Main display controls',
-    'device.control.ime': 'Windows input method',
+    'device.control.ime': 'Compose and send manually',
     'device.control.placeholder': 'Select a text field on the main display, then type here',
     'device.control.hint': 'Enter sends after candidate selection. Shift stays local. Shift+Enter adds a line. Sending uses the phone clipboard and can restore only text.',
     'device.control.send': 'Send',

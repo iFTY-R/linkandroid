@@ -28,7 +28,7 @@ export default {
     'help.multi': 'How do I switch phones?',
     'help.multiSteps': 'Check the name and serial or wireless address on the device card. Start mirroring from the target card and focus its window. Select only intended devices for batch actions. To switch wireless phones, reconnect from the other phone’s saved entry. Stop the old mirror first if you want a single window.',
     'help.touch': 'Video works but touch or typing fails',
-    'help.touchSteps': 'Use a controllable main display. Remove -n or --no-control from custom arguments and restart mirroring. Check debugging and control permissions for your brand below. For composed text, focus a field on the phone, enable Windows IME in Main display controls, then press Enter after composing.',
+    'help.touchSteps': 'Use a controllable main display. Remove -n or --no-control from custom arguments and restart mirroring. Check debugging and control permissions for your brand below. With default mirroring on Windows, click a field in the mirror and choose a candidate in your input method to insert it. For manual entry, enable “Compose and send manually” in Main display controls and press Enter to send.',
     'help.focus': 'Some shortcuts do not work',
     'help.focusSteps': 'Focus the intended mirror and retry with the computer input method in English mode. Check shortcut and mapping switches in Main display controls. Active profile bindings take priority, then device-specific bindings, then global ones. Compare the reference with system hotkeys and client MOD combinations, then rebind conflicting keys.',
     'help.hold': 'Hold, repeat or direction stops',

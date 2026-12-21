@@ -18,7 +18,12 @@ def main_focus():
     display = re.search(r"mTopFocusedDisplayId\\s*[:=]\\s*(\\d+)", info)
     if display:
         return display[1] == "0" and field.exists
-    # 旧系统没有 mTopFocusedDisplayId，只接受明确的单屏设备。
+    # MuMu 和部分新版 Android 同时列出空闲虚拟屏，实际输入焦点由 InputDispatcher 报告。
+    inputs = device.shell("dumpsys input").output
+    display = re.search(r"(?m)^\\s*FocusedDisplayId\\s*[:=]\\s*(\\d+)\\s*$", inputs)
+    if display:
+        return display[1] == "0" and field.exists
+    # 两个服务都没有报告当前屏幕时，仅允许明确的单屏设备。
     return set(re.findall(r"mDisplayId=(\\d+)", info)) == {"0"} and field.exists
 
 if not main_focus():

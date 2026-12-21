@@ -851,7 +851,7 @@ const messages: Messages = {
     'device.recordFormatGif': 'GIF',
     'device.recordFormatMp4': 'MP4',
     'device.control.title': '主屏控制',
-    'device.control.ime': 'Windows 输入法',
+    'device.control.ime': '手动输入并发送',
     'device.control.placeholder': '先点选手机主屏输入框，再在这里组词',
     'device.control.hint': '选词后按 Enter 发送，Shift+Enter 换行。输入区会拦截 Shift。发送会临时使用手机剪贴板，只能恢复原有文本。',
     'device.control.send': '发送',

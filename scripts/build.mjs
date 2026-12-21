@@ -11,7 +11,7 @@
 //   4. Generate native electron-builder config
 //   5. Run electron-builder
 
-import {execSync, spawnSync} from 'node:child_process';
+import {execFileSync, execSync, spawnSync} from 'node:child_process';
 import {readFileSync, writeFileSync, mkdirSync, rmSync, cpSync, existsSync, readdirSync, lstatSync, readlinkSync, unlinkSync, symlinkSync, statSync} from 'node:fs';
 import {resolve, dirname, join, basename, relative, isAbsolute, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -428,6 +428,14 @@ for (const item of shareItems) {
   console.log(`  [copy] ${shareSrcDir}/${item} -> extra/${sharePlatDir}/${item}`);
   rmSync(dest, {recursive: true, force: true});
   cpSync(src, dest, {recursive: true});
+}
+
+// Windows 主屏直接输入依赖配套的客户端和服务端。必须在 share-binary 覆盖资源之后构建。
+if (process.platform === 'win32') {
+  console.log('\n─── Build Windows mirror IME ───');
+  execFileSync(process.execPath, ['scripts/windows-ime/build.mjs', join(shareDestBase, 'scrcpy')], {
+    cwd: rootDir, stdio: 'inherit',
+  });
 }
 
 // ================================================================
