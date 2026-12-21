@@ -1,0 +1,26 @@
+{
+    "repository": "iFTY-R/scrcpy",
+    "tag": "linkandroid-v5.1-r1",
+    "revision": "28d0299a80636fed1dd8c35a4900b8a68245b1c7",
+    "asset": "scrcpy-win64.zip",
+    "sha256": "0f4176e29c70acf7ee23f632fc3bbd44ac9b7030cea91c921b827668bdfd5fcf",
+    "files": {
+        "AdbWinApi.dll": "440711d973a1bec0aa50ba6cc9092c6b20fcc9cabbd96774630ef1eaa3f93e9f",
+        "AdbWinUsbApi.dll": "fbdd4b8e9646df7c8bfbefae742727feb0ec23a364c33885de62dab86af902a5",
+        "LICENSE.txt": "01c12035bf35af37241298dc7ad538eb2a07e5c940437bc6876feeaa9d1951d0",
+        "SDL3.dll": "c9397f04d06497f6c369540e7d9c2983a0d90330cce41e83ff865272929c2d19",
+        "adb.exe": "850de62ff164027a78f23f4ff3e38b1c0b697d84b3271e72f27c345aac02bb5a",
+        "avcodec-63.dll": "465e451564c2ee8c657877e87dae08432d4bb6484315d8fc804cdc00bb9e0cce",
+        "avformat-63.dll": "3b484c9c36b96aae5b4dff3c78989c2c54785a2f4817c3103e836d6a050813b7",
+        "avutil-61.dll": "dcd1da270d5a3858fe1361a4173acd2241fd29426acec063c957145f07196983",
+        "disconnected.png": "e394873cd3e2cc3ab0cca6212b10ed2a8a0fad11a05675c8a9fa6f26f3ae12c0",
+        "libusb-1.0.dll": "e526ebc7c3610a12d1d3cecd31f98acaf0d0d02db1ab2bdda6a5c57991ceb33b",
+        "open_a_terminal_here.bat": "843758795a84d0d035a7d277ad29cc1ff1702048b4b61ae74b9e3439ae683423",
+        "revision.txt": "077665de5c1aba0f2f8f0c6146cdb4dc3eac685d27e717df70b95a5616b738e8",
+        "scrcpy-noconsole.vbs": "3ccda94c161f18cef07c50d4d3c4913eb883d4b0fe3b939c35fae52784fb1d2b",
+        "scrcpy-server": "09f8d326eda1b57fa5974abe701122c0948d1709a058508e2ad2ad18112d7848",
+        "scrcpy.exe": "81ea577604510e5fa257f83f1d26390d8c30167bb756eaa827dd4a03188bc241",
+        "scrcpy.png": "8e8ca237898faa16014cdd118396af53405b423f3db0508c50cc3edce08eb313",
+        "swresample-7.dll": "f146320fbe04d746b61228ce78c3df3bf5739e60748bb2f87facbf85c8080f0b"
+    }
+}

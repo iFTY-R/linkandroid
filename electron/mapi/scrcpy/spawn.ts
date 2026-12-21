@@ -19,15 +19,12 @@ const inspectFile = (path: string) => {
 export const getResources = async () => {
     const binary = isWin ? 'scrcpy.exe' : 'scrcpy'
     const font = inspectFile(extraResolveWithPlatform('scrcpy/font.ttf'))
-    const proDir = devProResolve('.')
+    // Windows 开发与安装包共用锁定的发行版，避免同级仓库残留的 x/ 目录覆盖它。
+    const proDir = isWin ? null : devProResolve('.')
     const client = inspectFile(extraResolveWithPlatform('scrcpy/' + binary))
     const server = inspectFile(extraResolveWithPlatform('scrcpy/scrcpy-server'))
     if (proDir) {
-        let proClient = inspectFile(join(proDir, 'x/app', binary))
-        if (isWin && !proClient.size) {
-            const legacyClient = inspectFile(join(proDir, 'x/app/scrcpy'))
-            if (legacyClient.size) proClient = legacyClient
-        }
+        const proClient = inspectFile(join(proDir, 'x/app', binary))
         const proServer = inspectFile(join(proDir, 'x/server/scrcpy-server'))
         // 两套资源都不完整时仍保留可用的客户端，供 OTG、版本查询等独立命令使用。
         if (proClient.size && (proServer.size || !client.size || !server.size)) {
