@@ -19,6 +19,7 @@ import type {BackupEntry} from '../../../src/types/Backup'
 import {startPair} from './pair'
 import {existingWirelessTarget} from './wireless'
 import {tailscaleDevices} from './tailscale'
+import {isMumuInstalled, launchMumu, mumuInstances} from './mumu'
 
 let client = null
 let activeScannerCallbackId: string | null = null
@@ -386,6 +387,9 @@ const scannerCancel = async () => {
 
 export default {
     tailscaleDevices,
+    isMumuInstalled,
+    mumuInstances,
+    launchMumu,
     getBinPath,
     spawnShell,
     devices,

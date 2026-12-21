@@ -188,6 +188,8 @@ const mirror = async (
         layout?.dispose()
     }
     const controller = await spawnShell(args, {
+        // scrcpy 输出 UTF-8，避免在 Windows 管道回调中延迟加载本地编码表时丢失投屏日志。
+        outputEncoding: 'utf8',
         stdout: option.stdout,
         stderr: option.stderr,
         success: (child) => {

@@ -19,7 +19,7 @@ import {createWirelessResolver, wirelessProfiles} from '../../lib/wirelessTransp
 import {audioOptions, audioSession, sessionAudioArgs} from '../../lib/mirrorAudio'
 import {appendWifiStayAwake, canSetDecoder, hardwareDecodeKey, scrcpyCapabilities, shortcutModifier} from '../../lib/scrcpyCapabilities'
 import {connectionQuality, maxSizes} from '../../lib/mirrorQuality'
-import {appendPreferredEncoder} from '../../lib/preferredEncoder'
+import {appendMirrorEncoders, encoderKey} from '../../lib/preferredEncoder'
 import {ShellUtil} from '../../lib/util'
 
 import {
@@ -1715,7 +1715,7 @@ export const deviceStore = defineStore('device', {
                 args.push(...customArgs)
             }
 
-            if (!option?.appPackage) await appendPreferredEncoder(device.id, args, config)
+            await appendMirrorEncoders(device.id, args, option?.appPackage ? undefined : config[encoderKey(device.id)])
 
             appendWifiStayAwake(args, wireless && !option?.appPackage, config['Device.wifiStayAwake'], capabilities)
             // 官方客户端也可能支持硬解，解码能力与 LinkAndroid 扩展分别判断。

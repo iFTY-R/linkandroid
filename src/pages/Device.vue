@@ -17,6 +17,7 @@ import DeviceCameraDialog from './Device/DeviceCameraDialog.vue'
 import DeviceMirrorAppDialog from './Device/DeviceMirrorAppDialog.vue'
 import DeviceMirrorTutorial from './Device/DeviceMirrorTutorial.vue'
 import DeviceConnectWifiDialog from './Device/DeviceConnectWifiDialog.vue'
+import DeviceMumuDialog from './Device/DeviceMumuDialog.vue'
 import {failed as discoveryFailed, refreshKnownDevices} from './Device/discovery/knownDevices'
 import DeviceDefaultSettingDialog from './Device/DeviceDefaultSettingDialog.vue'
 import DeviceEmpty from './Device/DeviceEmpty.vue'
@@ -79,6 +80,8 @@ const connectWifiDialog = useDeviceDialog(DeviceConnectWifiDialog, (dialog, requ
     dialog.toggleDialog(true, request),
 )
 const wirelessPairingDialog = useDeviceDialog(DeviceWirelessPairingDialog, (dialog) => dialog.show())
+const mumuInstalled = ref(false)
+const mumuDialog = useDeviceDialog(DeviceMumuDialog, (dialog) => dialog.toggleDialog(true))
 const pairingCodeDialog = useDeviceDialog(DevicePairingCodeDialog, (dialog) => dialog.toggleDialog(true))
 const defaultSettingDialog = useDeviceDialog(DeviceDefaultSettingDialog, (dialog) => dialog.show())
 const groupSettingDialog = useDeviceDialog(DeviceGroupSettingDialog, (dialog) => dialog.show())
@@ -323,8 +326,18 @@ function onPaired(id: string) {
     void doRefresh()
 }
 
+// 入口默认隐藏，安装后手动刷新即可重新检测。慢查询不能覆盖新一轮的结果。
+let installationCheck = 0
+async function checkMumuInstallation() {
+    if (!window.$mapi.app.isPlatform('win')) return
+    const request = ++installationCheck
+    const installed = await window.$mapi.adb.isMumuInstalled().catch(() => false)
+    if (request === installationCheck) mumuInstalled.value = installed
+}
+
 const doRefresh = async () => {
     if (loading.value) return
+    void checkMumuInstallation()
     loading.value = true
     const loadingTip = Dialog.loadingOn(t('device.refreshing'))
     try {
@@ -342,6 +355,7 @@ const doRefresh = async () => {
 }
 
 onMounted(() => {
+    void checkMumuInstallation()
     GlobalEvent.on('mirrorAuthorization', requestAuthorization)
     testActionSet('device.refresh', () => doRefresh())
     testActionSet('device.filterByGroup', (groupId: string) => {
@@ -403,6 +417,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+    installationCheck++
     GlobalEvent.off('mirrorAuthorization', requestAuthorization)
     testActionUnset('device.refresh')
     testActionUnset('device.filterByGroup')
@@ -473,6 +488,10 @@ onBeforeUnmount(() => {
                                 <i-lucide-link />
                             </template>
                             {{ $t('device.connectNetwork') }}
+                        </a-doption>
+                        <a-doption v-if="mumuInstalled" @click="mumuDialog.open()">
+                            <template #icon><i-lucide-gamepad-2 /></template>
+                            {{ $t('mumu.title') }}
                         </a-doption>
                         <a-doption @click="wirelessPairingDialog.open()">
                             <template #icon>
@@ -698,6 +717,11 @@ onBeforeUnmount(() => {
         @connecting="connectingId = $event"
         @update="doRefresh"
         @diagnose="mirrorDiagnoseDialog.open()"
+    />
+    <DeviceMumuDialog
+        v-if="mumuDialog.requested.value"
+        :ref="mumuDialog.instance"
+        @connected="onPaired"
     />
     <DeviceWirelessPairingDialog
         v-if="wirelessPairingDialog.requested.value"

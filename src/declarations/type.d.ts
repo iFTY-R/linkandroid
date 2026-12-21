@@ -417,6 +417,9 @@ type DefsMapi = {
     }
 
     adb: {
+        isMumuInstalled: () => Promise<boolean>
+        mumuInstances: typeof import('../../electron/mapi/adb/mumu').mumuInstances
+        launchMumu: typeof import('../../electron/mapi/adb/mumu').launchMumu
         getBinPath: () => Promise<string>
         shell: (id: string, command: string) => Promise<string>
         spawnShell: (
