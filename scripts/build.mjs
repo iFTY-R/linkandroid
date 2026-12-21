@@ -3,7 +3,7 @@
 //   TARGET_ARCH=x64 npm run build  -> cross-compile x64 on arm64
 //
 // Flow:
-//   0. Download share-binary (scrcpy/ffmpeg/ffprobe) -> _temp/share-binary/
+//   0. Download shared tools and install the pinned scrcpy release on Windows.
 //      Sparse checkout: only the current platform folder is downloaded.
 //   1. Build Go CLI         -> dist-cli/ + electron/resources/extra/{plat}-{arch}/
 //   2. Build Python env     -> env/task/ + electron/resources/extra/{plat}-{arch}/
@@ -354,7 +354,7 @@ const SHARE_FILES = {
   'osx-x86':   ['scrcpy'],
   'linux-arm64': ['ffmpeg', 'ffprobe'],
   'linux-x86':   ['scrcpy', 'ffmpeg', 'ffprobe'],
-  'win-x86':     ['scrcpy', 'ffmpeg.exe', 'ffprobe.exe'],
+  'win-x86':     ['ffmpeg.exe', 'ffprobe.exe'],
 };
 
 // Platform folders that reuse another folder's binaries.
@@ -430,11 +430,11 @@ for (const item of shareItems) {
   cpSync(src, dest, {recursive: true});
 }
 
-// Windows 主屏直接输入依赖配套的客户端和服务端。必须在 share-binary 覆盖资源之后构建。
+// Windows 的客户端、服务端、ADB 和 DLL 来自同一个定制发行包。
 if (process.platform === 'win32') {
-  console.log('\n─── Build Windows mirror IME ───');
-  execFileSync(process.execPath, ['scripts/windows-ime/build.mjs', join(shareDestBase, 'scrcpy')], {
-    cwd: rootDir, stdio: 'inherit',
+  console.log('\n─── Install LinkAndroid scrcpy ───');
+  execFileSync(process.execPath, ['scripts/scrcpy/windows.mjs', '--ensure', join(shareDestBase, 'scrcpy')], {
+    cwd: rootDir, stdio: 'inherit', windowsHide: true,
   });
 }
 

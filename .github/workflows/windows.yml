@@ -61,7 +61,7 @@ jobs:
           TARGET_ARCH: x64
           LINKANDROID_ARTIFACT_ONLY: '1'
 
-      - name: 核对安装资源与安装包
+      - name: 核对定制 scrcpy、安装资源与安装包
         shell: pwsh
         run: |
           $resources = 'dist-release/win-unpacked/resources'
@@ -86,6 +86,14 @@ jobs:
           }
           $setup = @(Get-ChildItem -Path dist-release -Filter '*-win-setup-x64.exe' -File)
           if ($setup.Count -ne 1 -or $setup[0].Length -eq 0) { throw '未生成唯一有效的 x64 安装包' }
+          # 解开 NSIS 内嵌的应用归档，核对用户安装时实际拿到的文件。
+          $check = Join-Path $env:RUNNER_TEMP "scrcpy-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          7z e $setup[0].FullName "-o$check" -r 'app-64.7z' -y
+          if ($LASTEXITCODE -ne 0) { throw '无法读取 NSIS 应用归档' }
+          7z x "$check/app-64.7z" "-o$check" 'resources/extra/win-x86/scrcpy/*' -y
+          if ($LASTEXITCODE -ne 0) { throw '无法解压投屏资源' }
+          node scripts/scrcpy/windows.mjs --verify "$check/resources/extra/win-x86/scrcpy"
+          if ($LASTEXITCODE -ne 0) { throw '安装包中的定制 scrcpy 校验失败' }
 
       - name: 保存 Windows 安装包
         uses: actions/upload-artifact@v7

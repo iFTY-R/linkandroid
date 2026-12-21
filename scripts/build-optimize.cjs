@@ -190,6 +190,15 @@ exports.default = async function (context) {
   console.log(`  [plan] resRootDir=${resRootDir}`);
   assertExists(extraDir, "extra platform dir");
 
+  // 在生成安装包前核对已复制的客户端、服务端和 DLL，拒绝混入其他版本。
+  if (platformName === "win") {
+    childProcess.execFileSync(process.execPath, [
+      path.join(__dirname, "scrcpy", "windows.mjs"),
+      "--verify",
+      path.join(extraDir, "scrcpy"),
+    ], {stdio: "inherit", windowsHide: true});
+  }
+
   // ── 1. Extract CLI from extra/ → cli/ ────────────────────────
   const cliFile = `linkandroid${cliSfx}`;
   const cliSrc = path.join(extraDir, cliFile);
