@@ -11,9 +11,15 @@ export function createToolbar(pid: number, started: number, id: string, modifier
     let disposed = false
     let desktop = false
 
+    // 只有所属投屏的编辑窗获得焦点时才延续跟随，其他设备或应用仍然触发隐藏。
+    function companion(_: Electron.IpcRendererEvent, mirrorId: string, handle: number) {
+        if (mirrorId === id) tracker?.setCompanion(handle)
+    }
+
     function release() {
         if (!tracker) return
         generation++
+        ipcRenderer.off('mirrorToolbar:companion', companion)
         tracker.dispose()
         tracker = undefined
         rect = null
@@ -36,6 +42,7 @@ export function createToolbar(pid: number, started: number, id: string, modifier
             return
         }
         const request = ++generation
+        ipcRenderer.on('mirrorToolbar:companion', companion)
         tracker = trackToolbar(pid, started, (bounds) => {
             if (request !== generation || disposed) return
             rect = bounds

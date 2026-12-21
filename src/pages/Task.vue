@@ -306,6 +306,7 @@ const doTestResetToManual = async () => {
 }
 
 onMounted(async () => {
+    window.addEventListener('mirror-automation-saved', loadData)
     await loadData()
     if (disposed) return
     
@@ -350,6 +351,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+    window.removeEventListener('mirror-automation-saved', loadData)
     disposed = true
     editorRequest++
     testActionUnset('task.refresh')

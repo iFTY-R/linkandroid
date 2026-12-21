@@ -59,8 +59,10 @@ public static class MirrorToolbar {
     }
 
     // Bind the first independent foreground window for this scrcpy launch. Never migrate to another handle.
-    static string Bounds(Process target, ref IntPtr window) {
+    static string Bounds(Process target, ref IntPtr window, IntPtr companion) {
         IntPtr h = GetForegroundWindow();
+        // The editor may own keyboard focus. Only measure the already bound scrcpy window.
+        if (companion != IntPtr.Zero && h == companion) h = window;
         if ((window != IntPtr.Zero && window != h) || !OwnedBy(h, target) || !IsWindowVisible(h) ||
             IsIconic(h) || GetAncestor(h, 2) != h || GetWindow(h, 4) != IntPtr.Zero) return "-";
 
@@ -88,7 +90,7 @@ public static class MirrorToolbar {
     }
 
     static bool Invoke(Process target, IntPtr h, int[] modifiers, string action) {
-        if (h == IntPtr.Zero || modifiers.Length == 0 || Bounds(target, ref h) == "-") return false;
+        if (h == IntPtr.Zero || modifiers.Length == 0 || Bounds(target, ref h, IntPtr.Zero) == "-") return false;
         // Upper bytes: Windows scan code and extended bit. Low byte: virtual key.
         int command;
         switch (action) {
@@ -136,11 +138,12 @@ public static class MirrorToolbar {
             if (previous == IntPtr.Zero) return;
             try {
                 IntPtr window = IntPtr.Zero;
+                IntPtr companion = IntPtr.Zero;
                 string last = null;
                 var movement = Stopwatch.StartNew();
                 var input = Task.Run(() => Console.ReadLine());
                 while (!target.HasExited) {
-                    string snapshot = Bounds(target, ref window);
+                    string snapshot = Bounds(target, ref window, companion);
                     if (snapshot != last) {
                         movement.Restart();
                         Console.WriteLine(snapshot);
@@ -152,7 +155,12 @@ public static class MirrorToolbar {
                     if (!input.Wait(delay)) continue;
                     string action = input.Result;
                     if (action == null) return;
-                    Console.WriteLine(Invoke(target, window, modifiers, action) ? "ok" : "failed");
+                    long handle;
+                    if (action.StartsWith("editor:") && Int64.TryParse(action.Substring(7), out handle)) {
+                        companion = new IntPtr(handle);
+                    } else {
+                        Console.WriteLine(Invoke(target, window, modifiers, action) ? "ok" : "failed");
+                    }
                     input = Task.Run(() => Console.ReadLine());
                 }
             } finally {
@@ -231,5 +239,8 @@ export function trackToolbar(
             child.stdin.write(action + '\n')
         })
     }
-    return {dispose, invoke}
+    function setCompanion(handle: number) {
+        if (!disposed && Number.isSafeInteger(handle)) child.stdin.write('editor:' + handle + '\n')
+    }
+    return {dispose, invoke, setCompanion}
 }

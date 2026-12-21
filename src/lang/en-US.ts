@@ -1133,6 +1133,7 @@ const messages: Messages = {
     'panel.screenOn': 'Turn device screen on',
     'panel.screenOff': 'Turn device screen off while mirroring',
     'panel.fit': 'Resize window to remove black borders',
+    'panel.automation': 'Automation workspace',
     'panel.showToolbar': 'Show mirror toolbar',
     'panel.hideToolbar': 'Hide mirror toolbar',
     'panel.recordResult': 'View recording progress or result',

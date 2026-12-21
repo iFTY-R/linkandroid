@@ -84,6 +84,8 @@ const spawnShell = async (
         env?: Record<string, any>
         shell?: boolean
         maxLogLines?: number // 0 = unlimited
+        /** 控件快照等临时内容只交给调用方，避免写入应用日志。 */
+        sensitiveOutput?: boolean
         // 显式指定哪些退出码算成功（scrcpy 用 0=正常 / 1=启动失败 / 2=运行中掉线，
         // 不能用 Windows 下默认的 1 也算成功的规则）
         successExitCodes?: number[]
@@ -138,7 +140,7 @@ const spawnShell = async (
     spawnProcess.stdout?.on('data', (data) => {
         // console.log('App.spawnShell.stdout', data)
         let dataString = outputStringConvert(option.outputEncoding as any, data)
-        Log.info('App.spawnShell.stdout', dataString)
+        if (!option.sensitiveOutput) Log.info('App.spawnShell.stdout', dataString)
         stdoutList.push(dataString)
         trimLogList(stdoutList, option.maxLogLines || 0)
         option.stdout?.(dataString, spawnProcess)
@@ -146,7 +148,7 @@ const spawnShell = async (
     spawnProcess.stderr?.on('data', (data) => {
         // console.log('App.spawnShell.stderr', data)
         let dataString = outputStringConvert(option.outputEncoding as any, data)
-        Log.info('App.spawnShell.stderr', dataString)
+        if (!option.sensitiveOutput) Log.info('App.spawnShell.stderr', dataString)
         stderrList.push(dataString)
         trimLogList(stderrList, option.maxLogLines || 0)
         option.stderr?.(dataString, spawnProcess)

@@ -90,6 +90,12 @@ export const runTaskPythonCode = async (
         env?: Record<string, any>
         deviceIds?: string[]
         projectId?: number
+        /** 环境准备可能持续数秒，启动子进程前再次确认调用方仍持有本次会话。 */
+        canStart?: () => boolean
+        includeModel?: boolean
+        sensitiveOutput?: boolean
+        maxLogLines?: number
+        outputEncoding?: 'utf8' | 'cp936'
     },
 ) => {
     option?.preparing?.()
@@ -106,7 +112,7 @@ export const runTaskPythonCode = async (
         }
     }
     const runtime = await getTaskRuntime(deviceId, option?.deviceIds)
-    const llmEnv = await getLlmEnv()
+    const llmEnv = option?.includeModel === false ? {} : await getLlmEnv()
     option?.started?.()
     // Tasks run from their project directory so sibling files can be imported.
     let command = [runtime.pythonPath, '-u', '-c', code]
@@ -123,9 +129,13 @@ export const runTaskPythonCode = async (
         }
     }
     let stopped = false
+    if (option?.canStart && !option.canStart()) throw new Error('TaskStartCancelled')
     const controller = await window.$mapi.app.spawnShell(command, {
         shell: false,
         cwd,
+        ...(option?.outputEncoding && {outputEncoding: option.outputEncoding}),
+        maxLogLines: option?.maxLogLines,
+        sensitiveOutput: option?.sensitiveOutput,
         // A Python exception exits with 1; do not inherit the Windows rule that
         // treats exit code 1 as success, or a broken task reports success
         successExitCodes: [0],

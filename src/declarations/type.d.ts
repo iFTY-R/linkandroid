@@ -1,5 +1,6 @@
 import type {UpdaterAsset, UpdaterBlocker, UpdaterDownloadChannel, UpdaterState} from '../lib/updater'
 import type {MirrorHostListener, ShellController} from '../types/Device'
+import type {AutomationBridge, AutomationEvent, AutomationListener} from '../types/MirrorAutomation'
 import type {MirrorControls, ProfileChange, ProfileResult, ProfileState} from '../../electron/lib/shortcutProfiles'
 import type {BackupEntry} from '../types/Backup'
 import type {TransferOptions, TransferResult} from '../../electron/mapi/adb/download'
@@ -89,6 +90,8 @@ type DefsMapi = {
                 env?: Record<string, any>
                 shell?: boolean
                 successExitCodes?: number[]
+                maxLogLines?: number
+                sensitiveOutput?: boolean
             } | null,
         ) => Promise<{
             stop: () => void
@@ -553,6 +556,8 @@ type DefsMapi = {
     }
     scrcpy: {
         onToolbarAction: (listener: (id: string, action: string) => void) => () => void
+        onAutomation: (listener: AutomationListener) => () => void
+        automationEvent: (id: string, instance: number, event: AutomationEvent) => void
         onHostEvent: (listener: MirrorHostListener) => () => void
         releaseHost: (id: string) => Promise<void>
         offlineHost: (id: string) => Promise<void>
@@ -897,6 +902,7 @@ type DefsMapi = {
 
 declare global {
     interface Window {
+        automation: AutomationBridge
         __page: DefsPage
         $mapi: DefsMapi
         __test: import('../utils/test').TestRegistry

@@ -20,6 +20,7 @@ const icons = {
     volume_mute: `<path d="${speaker}M16 9l6 6m-6 0 6-6"/>`,
     screenshot_copy: '<path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/>',
     record_toggle: '<rect x="2" y="5" width="13" height="14" rx="2"/><path d="m15 10 7-4v12l-7-4z"/>',
+    automation: '<path d="m10 4 2.4 6.6L19 13l-6.6 2.4L10 22l-2.4-6.6L1 13l6.6-2.4zM19 2v6m-3-3h6"/>',
     fit: '<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/><rect x="8" y="8" width="8" height="8" rx="1"/>',
     controls: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M8 15.5h8"/>',
     notification: '<path d="M6 10a6 6 0 0 1 12 0q0 4 2 7H4q2-3 2-7Zm4 10q2 2 4 0M12 2v2"/>',
@@ -76,14 +77,16 @@ const styles = `<style>
 .la-tools a:active { background: #2a68af; color: white; }
 .la-tools a.la-recording { color: #ff7479; background: #f044501e; }
 .la-tools a.la-recording:hover { background: #f044503d; }
+.la-tools a[href$="/automation"] { color: #9dcbff; }
 .la-tools.la-compact { width: ${handleWidth}px; display: grid; align-items: center; background: transparent; }
 .la-tools.la-compact a { width: 100%; height: min(${handleLength}px, 100cqh); border-radius: 0 6px 6px 0; }
 .la-tools.la-compact.la-left a { border-radius: 6px 0 0 6px; }
 .la-tools.la-compact a:not(:hover):not(:active) { background: #252932; }
 .la-tools.la-compact svg { width: 16px; }
-/* 短窗优先保留收起、截图、录制和三项导航。中间一列独立滚动。 */
-@container la-tools (height < 552px) {
+/* 短窗优先保留收起、截图、录制、自动化和三项导航。中间一列独立滚动。 */
+@container la-tools (height < 584px) {
     .la-tools .la-actions { width: 100%; flex: 1; min-height: 104px; }
+    .la-tools.la-automation .la-actions { min-height: 136px; }
     .la-tools .la-secondary {
         display: flex; width: 100%; flex: 1; min-height: 32px;
         overflow-y: auto; overscroll-behavior: contain; scroll-snap-type: y proximity;
@@ -95,10 +98,16 @@ const styles = `<style>
     .la-tools .la-secondary::-webkit-scrollbar-thumb { background: #78849a; }
     .la-tools .la-capture { order: -1; }
 }
-@container la-tools (height < 240px) {
+@container la-tools (height < 272px) {
     .la-tools a { height: 28px; }
     .la-tools .la-actions { min-height: 92px; }
+    .la-tools.la-automation .la-actions { min-height: 120px; }
     .la-tools .la-secondary { min-height: 28px; }
+}
+@container la-tools (height < 240px) {
+    .la-tools.la-automation a { height: 24px; }
+    .la-tools.la-automation .la-actions { min-height: 104px; }
+    .la-tools.la-automation .la-secondary { min-height: 24px; }
 }
 /* 横屏按可见宽度平分按钮，五组各留 8px。仅独立窗允许横排。 */
 .la-tools.la-row { width: 100%; height: ${toolbarWidth}px; }
@@ -111,7 +120,7 @@ const styles = `<style>
 .la-tools.la-row .la-capture { order: 1; }
 .la-tools.la-row .la-group { padding: 0 4px; }
 .la-tools.la-row .la-group::before { inset: 6px auto 6px 0; width: 1px; height: auto; }
-.la-tools.la-row a { width: clamp(24px, calc((100cqw - 40px) / 16), 32px); height: 32px; }
+.la-tools.la-row a { width: clamp(24px, calc((100cqw - 40px) / 17), 32px); height: 32px; }
 .la-tools.la-row.la-single a { width: 32px; }
 .la-tools.la-row .la-toggle svg { transform: rotate(90deg); }
 .la-tools.la-row.la-left .la-toggle svg { transform: rotate(-90deg); }
@@ -143,12 +152,15 @@ export function toolbarHtml(options: ToolbarOptions): string {
         return buttons ? `<div class="la-group ${name}">${buttons}</div>` : ''
     }
 
-    const side = [left && 'la-left', options.horizontal && 'la-row', !nativeActions && !embedded && !collapsed && 'la-single'].filter(Boolean).join(' ')
+    const side = [
+        left && 'la-left', options.horizontal && 'la-row', labels.automation && 'la-automation',
+        !nativeActions && !embedded && !collapsed && 'la-single',
+    ].filter(Boolean).join(' ')
     if (collapsed) return `${styles}<div class="la-tools la-compact ${side}">${button('expand')}</div>`
 
     const power = group(nativeActions ? ['power', 'rotate', 'screen_on', 'screen_off'] : ['power'])
     const volume = group(['volume_up', 'volume_down', 'volume_mute'])
-    const capture = group(['screenshot_copy', 'record_toggle'], 'la-capture')
+    const capture = group(['screenshot_copy', 'record_toggle', 'automation'], 'la-capture')
     const more = group(nativeActions ? ['fit', 'controls', 'notification'] : ['controls', 'notification'], 'la-more')
     const navigation = group(['back', 'home', 'recent'], 'la-nav')
     return `${styles}<div class="la-tools ${side} ${embedded ? 'la-embedded' : ''}">

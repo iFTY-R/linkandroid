@@ -137,6 +137,20 @@ export default defineConfig(({command}) => {
                     },
                 },
                 {
+                    // 工作区使用隔离的预加载脚本，避免加载主窗口的设备与数据库接口。
+                    entry: "electron/preload/automation.ts",
+                    onstart({reload}) {
+                        reload();
+                    },
+                    vite: {
+                        build: {
+                            outDir: "dist-electron/automation",
+                            lib: { formats: ["cjs"], fileName: "automation" },
+                            minify,
+                        },
+                    },
+                },
+                {
                     entry: "electron/agent/worker.ts",
                     vite: {
                         build: {
@@ -174,6 +188,7 @@ export default defineConfig(({command}) => {
                     setup: path.resolve(__dirname, "page/setup.html"),
                     payment: path.resolve(__dirname, "page/payment.html"),
                     monitor: path.resolve(__dirname, "page/monitor.html"),
+                    automation: path.resolve(__dirname, "page/automation.html"),
                     log: path.resolve(__dirname, "page/log.html"),
                 },
             },

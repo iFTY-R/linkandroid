@@ -1,6 +1,8 @@
 import {BrowserWindow, ipcMain, screen, type IpcMainEvent, type Rectangle} from 'electron'
 import type {MirrorToolbarOptions as ToolbarOptions} from '../../src/types/Device'
 import {handleLength, handleWidth, toolbarHtml, toolbarWidth} from '../../src/lib/mirrorToolbarView'
+import {openMirrorAutomation} from './mirrorAutomation'
+import type {AutomationEvent} from '../../src/types/MirrorAutomation'
 
 /** 以可见部分为中心。收展优先共用同一条边，避免贴近屏幕边缘时把手跳到另一侧。 */
 function placement(rect: Rectangle, options: ToolbarOptions) {
@@ -18,13 +20,13 @@ function placement(rect: Rectangle, options: ToolbarOptions) {
 
     const {collapsed, nativeActions} = options
     const thickness = collapsed ? handleWidth : toolbarWidth
-    const length = collapsed ? handleLength : nativeActions ? 568 : 80
-    // 16 个按钮至少各占 24 DIP，五组各有 8 DIP 间距。
+    const length = collapsed ? handleLength : nativeActions ? 600 : 80
+    // 17 个按钮至少各占 24 DIP，五组各有 8 DIP 间距。
     const canDockBelow = endY - bottom >= toolbarWidth
     const canDockAbove = mirror.y - area.y >= toolbarWidth
     const canDockRight = endX - right >= toolbarWidth
     const canDockLeft = mirror.x - area.x >= toolbarWidth
-    if (width >= (nativeActions ? 424 : 80) && (mirror.width > mirror.height || !(canDockRight || canDockLeft))
+    if (width >= (nativeActions ? 448 : 80) && (mirror.width > mirror.height || !(canDockRight || canDockLeft))
         && (canDockBelow || canDockAbove)) {
         const span = Math.min(length, width)
         const x = left + Math.floor((width - span) / 2)
@@ -57,6 +59,7 @@ export function bindMirrorToolbar(main: BrowserWindow) {
         key: string
         revision: number
         ready: boolean
+        automation?: ReturnType<typeof openMirrorAutomation>
     }
     const panels = new Map<string, Panel>()
     const owner = main.webContents
@@ -64,6 +67,7 @@ export function bindMirrorToolbar(main: BrowserWindow) {
     function release(id: string) {
         const panel = panels.get(id)
         panels.delete(id)
+        panel?.automation?.destroy()
         if (panel && !panel.win.isDestroyed()) panel.win.destroy()
     }
 
@@ -93,11 +97,16 @@ export function bindMirrorToolbar(main: BrowserWindow) {
             if (panels.get(id) !== panel || !panel.ready || !panel.rect || !win.isVisible() || owner.isDestroyed()) return
             const action = /^https:\/\/mirror\.invalid\/tool\/([a-z_]+)$/.exec(event.url)?.[1]
             if (action && panel.options.labels[action] && panel.options.collapsed === (action === 'expand')) {
+                if (action === 'automation' && panel.options.nativeActions) {
+                    panel.automation ??= openMirrorAutomation(owner, id, () => { panel.automation = undefined })
+                    panel.automation.toggle(panel.rect, panel.bounds)
+                    return
+                }
                 owner.send('mirrorToolbar:action', id, action)
             }
         })
         win.once('closed', () => {
-            if (panels.get(id) === panel) panels.delete(id)
+            if (panels.get(id) === panel) release(id)
         })
         return panel
     }
@@ -109,6 +118,7 @@ export function bindMirrorToolbar(main: BrowserWindow) {
             if (panel) {
                 panel.rect = rect
                 panel.options = options
+                panel.automation?.position(null)
                 panel.win.hide()
             }
             return
@@ -119,6 +129,7 @@ export function bindMirrorToolbar(main: BrowserWindow) {
         panel.rect = rect
         panel.options = options
         panel.bounds = bounds
+        panel.automation?.position(rect, bounds)
         const {win} = panel
         // 分数缩放下 setPosition 会把取整后的尺寸反复换算，拖动越远窗口越大。
         // 用原始 DIP 尺寸定位，Windows 最小窗宽溢出的透明部分只在尺寸变化时裁剪。
@@ -176,6 +187,12 @@ export function bindMirrorToolbar(main: BrowserWindow) {
     function releaseAll() {
         for (const id of Array.from(panels.keys())) release(id)
     }
+    function automationEvent(event: IpcMainEvent, id: string, instance: number, data: AutomationEvent) {
+        if (event.sender === owner && event.senderFrame === owner.mainFrame) {
+            panels.get(id)?.automation?.send(instance, data)
+        }
+    }
+    ipcMain.on('mirrorAutomation:event', automationEvent)
     ipcMain.on('mirrorToolbar:update', update)
     screen.on('display-metrics-changed', reflow)
     screen.on('display-removed', reflow)
@@ -185,6 +202,7 @@ export function bindMirrorToolbar(main: BrowserWindow) {
     })
     main.once('closed', () => {
         ipcMain.off('mirrorToolbar:update', update)
+        ipcMain.off('mirrorAutomation:event', automationEvent)
         screen.off('display-metrics-changed', reflow)
         screen.off('display-removed', reflow)
         releaseAll()

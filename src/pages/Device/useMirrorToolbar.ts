@@ -11,6 +11,8 @@ import {toolbarHtml} from '../../lib/mirrorToolbarView'
 import {shortcutLabel} from '../../lib/shortcutLabels'
 import {useDeviceStore} from '../../store/modules/device'
 import {useSettingStore} from '../../store/modules/setting'
+import {createMirrorAutomation} from './mirrorAutomation'
+import type {AutomationListener} from '../../types/MirrorAutomation'
 import {
     EnumDeviceStatus, type DeviceConnection, type DeviceRecord, type DeviceRuntime, type MirrorToolbarOptions,
     type MirrorWindowMode, type ShellController,
@@ -57,6 +59,7 @@ function toolbarOptions(
         return {labels, collapsed, recording: false, nativeActions: false}
     }
     const nativeActions = !!controller.invokeToolbar && mode !== 'desktop' && mode !== 'merged'
+    if (nativeActions && mode !== 'fullscreen') labels.automation = t('panel.automation')
     const status = recordingSessions.get(device.id)?.status?.() || 'idle'
     const recording = status === 'recording'
     const keys = sessionShortcuts({
@@ -117,14 +120,24 @@ export function useMirrorToolbar() {
         return result
     })
 
+    const editors = new Map<string, {instance: number; session: ReturnType<typeof createMirrorAutomation>}>()
+    function releaseEditor(id: string) {
+        editors.get(id)?.session.dispose()
+        editors.delete(id)
+    }
+
     // 只在确认模式切换后交接。跟随器接收普通快照，避免向 preload 传递 Vue 代理或设备信息。
     watch(sessions, (next, previous) => {
-        previous?.forEach(({controller}, id) => {
-            if (controller !== next.get(id)?.controller) controller.setToolbar?.(null)
+        previous?.forEach(({controller, connection}, id) => {
+            const current = next.get(id)
+            if (controller !== current?.controller || connection !== current.connection) {
+                releaseEditor(id)
+                controller.setToolbar?.(null)
+            } else if (!current.options.labels.automation) releaseEditor(id)
         })
-        next.forEach(({controller, mode, options}, id) => {
+        next.forEach(({controller, connection, mode, options}, id) => {
             const last = previous?.get(id)
-            if (last?.controller === controller && last.mode === mode &&
+            if (last?.controller === controller && last.connection === connection && last.mode === mode &&
                 JSON.stringify(last.options) === JSON.stringify(options)) return
             controller.setToolbar?.(options, mode)
         })
@@ -168,16 +181,43 @@ export function useMirrorToolbar() {
         if (link && host && !host.offline) void dispatch(host.mirrorId, link.pathname.slice('/tool/'.length))
     }
 
+    // 同一设备重连、同一镜像重新创建侧窗时，都不能复用前一轮的脚本控制器。
+    const automation: AutomationListener = (id, instance, command) => {
+        const editor = editors.get(id)
+        if (!command) {
+            if (editor?.instance === instance) releaseEditor(id)
+            return
+        }
+        const binding = sessions.value.get(id)
+        if (!binding?.options.labels.automation) return
+        if (command.type === 'ready') {
+            releaseEditor(id)
+            const {device, controller, connection} = binding
+            const current = () => sessions.value.get(id)?.controller === controller &&
+                device.runtime?.connection === connection && controller.isRunning?.() !== false
+            const session = createMirrorAutomation(device, current, (event) =>
+                window.$mapi.scrcpy.automationEvent(id, instance, event))
+            editors.set(id, {instance, session})
+            session.handle(command)
+        } else if (editor?.instance === instance) {
+            editor.session.handle(command)
+        }
+    }
+
     let unsubscribe: (() => void) | undefined
+    let unsubscribeAutomation: (() => void) | undefined
     onMounted(() => {
         if (!window.$mapi.app.isPlatform('win')) return
         unsubscribe = window.$mapi.scrcpy.onToolbarAction(dispatch)
+        unsubscribeAutomation = window.$mapi.scrcpy.onAutomation(automation)
         window.__page.onBroadcast('ShortcutProfilesChange', reload)
         void reload()
     })
     onBeforeUnmount(() => {
         revision++
         unsubscribe?.()
+        unsubscribeAutomation?.()
+        editors.forEach((_, id) => releaseEditor(id))
         window.__page.offBroadcast('ShortcutProfilesChange', reload)
         sessions.value.forEach(({controller}) => controller.setToolbar?.(null))
     })

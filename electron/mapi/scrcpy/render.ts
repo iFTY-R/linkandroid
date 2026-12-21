@@ -1,5 +1,6 @@
 import {ipcRenderer} from 'electron'
 import type {MirrorHostListener} from '../../../src/types/Device'
+import type {AutomationEvent, AutomationListener} from '../../../src/types/MirrorAutomation'
 import adb from '../adb/render'
 import {Log} from '../log'
 import {CameraInfo, parseCameraList} from './cameraParse'
@@ -322,6 +323,14 @@ const mirror = async (
 }
 
 export default {
+    onAutomation(listener: AutomationListener) {
+        const callback = (_: Electron.IpcRendererEvent, ...args: Parameters<AutomationListener>) => listener(...args)
+        ipcRenderer.on('mirrorAutomation:command', callback)
+        return () => ipcRenderer.removeListener('mirrorAutomation:command', callback)
+    },
+    automationEvent(id: string, instance: number, event: AutomationEvent) {
+        ipcRenderer.send('mirrorAutomation:event', id, instance, event)
+    },
     onToolbarAction(listener: (id: string, action: string) => void) {
         const callback = (_: Electron.IpcRendererEvent, id: string, action: string) => listener(id, action)
         ipcRenderer.on('mirrorToolbar:action', callback)

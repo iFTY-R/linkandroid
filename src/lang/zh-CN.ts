@@ -1119,6 +1119,7 @@ const messages: Messages = {
     'panel.screenOn': '亮屏',
     'panel.screenOff': '息屏并继续投屏',
     'panel.fit': '调整窗口以去除黑边',
+    'panel.automation': '自动化工作区',
     'panel.showToolbar': '显示投屏快捷栏',
     'panel.hideToolbar': '隐藏投屏快捷栏',
     'panel.recordResult': '查看录制进度或结果',
