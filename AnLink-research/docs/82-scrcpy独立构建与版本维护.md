@@ -26,6 +26,8 @@ LinkAndroid 的 Windows 开发环境和安装包都使用 [定制版 linkandroid
 
 ## 开发与故障定位
 
+Windows 下通过 `pnpm run dev:win`、`pnpm run dev:win:pre`、`pnpm run dev` 或 `pnpm run dev:debug` 启动，都会在 Vite 启动前执行同一条 `--ensure` 检查。直接运行 `vite` 会跳过包脚本中的检查。即使本机存在同级 scrcpy 源码仓库，Windows 投屏和录屏也使用项目资源目录中的客户端、服务端及 ADB。
+
 项目根目录执行以下命令。第一条安装或修复，第二条只读检查，第三条显示客户端与实际加载的运行库版本。
 
 ```powershell
@@ -59,6 +61,7 @@ git diff -- scripts/scrcpy/windows.lock.json
 | 对照官方 Windows 5.1 发行包 | 14 个配套文件逐字节一致。两个定制文件为 `scrcpy.exe` 和 `scrcpy-server`，新增 `revision.txt`。本机首次直连下载中断，按字节范围重试后合并并验证完整 ZIP |
 | 客户端与服务端 | 客户端包含 `CreateCaret`，服务端 DEX 包含 `WindowsIme`。客户端能启动并报告 SDL 3.4.22，FFmpeg 库的编译与加载版本一致 |
 | 开发资源 | 实际开发目录更新成功。再次执行安装检查命中现有文件，只读校验通过 |
+| 四个开发入口 | 在隔离目录分别运行四条 pnpm 命令并追加 `--version`，验证空目录首次安装、服务端损坏修复、客户端损坏修复和命中缓存。四次均完成校验并进入 Vite 版本查询 |
 | 故障注入 | 分别改动客户端、服务端、ADB、SDL、版本标记和额外添加 DLL。六次只读校验全部拦截，随后均从缓存恢复 |
 | 升级校验 | 向 `--pin` 传入错误的源码提交号，脚本拒绝安装，原锁文件内容完整 |
 | 并发安装 | 首次复测出现 Windows 目录改名冲突。修复后用 8 个进程同时从缓存首次安装，再用 8 个进程同时修复损坏的客户端，两组均通过最终校验 |

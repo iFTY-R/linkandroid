@@ -9,6 +9,9 @@ const root = resolve(import.meta.dirname, '../..')
 const lockPath = join(import.meta.dirname, 'windows.lock.json')
 const cache = join(root, '_temp/scrcpy')
 const [mode, directory, revision, sha256] = process.argv.slice(2)
+// dev 和 dev:debug 是跨平台入口，只有 Windows 开发机需要准备此发行包。
+if (mode === '--ensure' && process.platform !== 'win32') process.exit(0)
+
 const arch = process.arch === 'arm64' ? 'arm64' : 'x86'
 const target = resolve(root, directory || `electron/resources/extra/win-${arch}/scrcpy`)
 const lock =
