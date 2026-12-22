@@ -19,6 +19,15 @@ export const AppRuntime = {
     windows: {} as Record<string, BrowserWindow>,
 }
 
+/** 启动期间从托盘、悬浮球或第二个实例唤起应用时，只激活当前的启动窗口。 */
+export function showMainWindow() {
+    const target = AppRuntime.splashWindow ?? AppRuntime.mainWindow
+    if (!target || target.isDestroyed()) return
+    if (target.isMinimized()) target.restore()
+    target.show()
+    target.focus()
+}
+
 export const waitAppEnvReady = async () => {
     while (!AppEnv.isInit) {
         await new Promise((resolve) => {

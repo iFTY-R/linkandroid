@@ -18,10 +18,9 @@ export const preloadDefault = path.join(MAIN_DIST, 'preload/index.cjs')
 
 export const rendererLoadPath = (window: BrowserWindow, fileName: string) => {
     if (!isPackaged && process.env.VITE_DEV_SERVER_URL) {
-        window.loadURL(new url.URL(rendererDistPath(fileName)).toString())
-    } else {
-        window.loadFile(rendererDistPath(fileName))
+        return window.loadURL(new url.URL(rendererDistPath(fileName)).toString())
     }
+    return window.loadFile(rendererDistPath(fileName))
 }
 
 export const rendererDistPath = (fileName: string) => {

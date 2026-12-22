@@ -6,7 +6,7 @@ import path from 'node:path'
 /** process.js 必须位于非依赖项的顶部 */
 import {isDummy} from '../lib/process'
 import {defaultDataRoot, ensureClientConfig, isDefaultDataRoot} from '../lib/client-config'
-import {AppEnv, AppRuntime} from '../mapi/env'
+import {AppEnv, AppRuntime, showMainWindow} from '../mapi/env'
 import {MAPI} from '../mapi/main'
 
 import {AppConfig} from '../../src/config'
@@ -17,6 +17,7 @@ import {ConfigMenu} from '../config/menu'
 import {ConfigTray} from '../config/tray'
 import {ConfigMain} from '../mapi/config/main'
 import {bindDesktopWindow, desktopWindowOptions} from './desktopWindow'
+import {loadMainWindow} from './startup'
 import {bindMirrorHosts} from './mirrorHost'
 import {bindMirrorToolbar} from './mirrorToolbar'
 import {Diagnostics} from '../lib/diagnostics'
@@ -91,8 +92,6 @@ if (!app.requestSingleInstanceLock()) {
     }
 }
 
-const hasSplashWindow = true
-
 // 读取构建信息（build.json 中的 buildId：构建时的北京时间 YYYYMMDDHHMMSS，
 // 用于日志中确认运行的版本是否包含最新修复）
 const readBuildId = (): string => {
@@ -153,23 +152,31 @@ async function createWindow() {
     } else if (process.platform === 'darwin') {
         icon = icnsLogoPath
     }
-    if (hasSplashWindow) {
-        AppRuntime.splashWindow = new BrowserWindow({
-            title: AppConfig.title,
-            show: false,
-            width: 600,
-            height: 350,
-            transparent: false,
-            frame: false,
-            alwaysOnTop: true,
-            hasShadow: true,
-            skipTaskbar: true,
-        })
-        const splash = AppRuntime.splashWindow
-        splash.once('ready-to-show', () => splash.showInactive())
-        rendererLoadPath(splash, 'splash.html')
-    }
+    const splash = new BrowserWindow({
+        title: AppConfig.title,
+        show: false,
+        width: 600,
+        height: 350,
+        transparent: false,
+        frame: false,
+        alwaysOnTop: true,
+        hasShadow: true,
+        skipTaskbar: true,
+    })
+    AppRuntime.splashWindow = splash
+    splash.once('closed', () => {
+        // 正常交接会先清空引用，手动关闭启动页则退出仍在后台加载的应用。
+        if (AppRuntime.splashWindow === splash) app.quit()
+    })
+    splash.once('ready-to-show', () => {
+        if (!splash.isDestroyed()) splash.showInactive()
+    })
+    rendererLoadPath(splash, 'splash.html').catch((error) => {
+        if (!splash.isDestroyed()) Log.error('Startup.splash', String(error))
+    })
     const settings = await ConfigMain.all()
+    const backgroundColor = await AppsMain.defaultDarkModeBackgroundColor()
+    if (splash.isDestroyed()) return
     AppRuntime.mainWindow = new BrowserWindow({
         show: false,
         title: AppConfig.title,
@@ -178,7 +185,7 @@ async function createWindow() {
         transparent: false,
         hasShadow: true,
         ...desktopWindowOptions(settings),
-        backgroundColor: await AppsMain.defaultDarkModeBackgroundColor(),
+        backgroundColor,
         titleBarStyle: 'hidden',
         trafficLightPosition: {x: 10, y: 11},
         webPreferences: {
@@ -213,7 +220,7 @@ async function createWindow() {
     if (isMac) {
         AppRuntime.mainWindow.on('close', (event) => {
             // @ts-ignore
-            if (!app.quitForce) {
+            if (!app.quitForce && !AppRuntime.splashWindow) {
                 executeHooks(AppRuntime.mainWindow, 'ShowQuitConfirmDialog')
                 event.preventDefault()
             }
@@ -229,30 +236,6 @@ async function createWindow() {
     const main = AppRuntime.mainWindow
     DevToolsManager.register('Main', main)
 
-    // did-finish-load 可能早于首个路由渲染。等待主界面绘制，加载失败或超时也要能操作窗口。
-    const closeSplash = () => {
-        const splash = AppRuntime.splashWindow
-        AppRuntime.splashWindow = null
-        if (splash && !splash.isDestroyed()) splash.close()
-    }
-    let revealed = false
-    const revealMain = () => {
-        if (revealed || main.isDestroyed()) return
-        revealed = true
-        clearTimeout(fallback)
-        main.show()
-        main.focus()
-        closeSplash()
-    }
-    const fallback = setTimeout(revealMain, 15000)
-    main.once('closed', () => {
-        clearTimeout(fallback)
-        closeSplash()
-    })
-    main.webContents.ipc.once('main:painted', revealMain)
-    main.webContents.on('did-fail-load', (_event, code, _message, _url, isMainFrame) => {
-        if (isMainFrame && code !== -3 && AppRuntime.splashWindow) revealMain()
-    })
     main.webContents.on('did-finish-load', () => {
         Page.ready('main')
         DevToolsManager.autoShow(AppRuntime.mainWindow)
@@ -261,7 +244,7 @@ async function createWindow() {
             app.focus({steal: true})
         }
     })
-    rendererLoadPath(main, 'index.html')
+    loadMainWindow(main, splash)
     AppRuntime.mainWindow.webContents.setWindowOpenHandler(({url}) => {
         if (url.startsWith('https:')) shell.openExternal(url)
         return {action: 'deny'}
@@ -296,23 +279,11 @@ app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit()
 })
 
-app.on('second-instance', () => {
-    if (AppRuntime.mainWindow) {
-        if (AppRuntime.mainWindow.isMinimized()) {
-            AppRuntime.mainWindow.restore()
-        }
-        AppRuntime.mainWindow.show()
-        AppRuntime.mainWindow.focus()
-    }
-})
+app.on('second-instance', showMainWindow)
 
 app.on('activate', () => {
-    const allWindows = BrowserWindow.getAllWindows()
-    if (allWindows.length) {
-        if (!AppRuntime.mainWindow.isVisible()) {
-            AppRuntime.mainWindow.show()
-        }
-        AppRuntime.mainWindow.focus()
+    if (BrowserWindow.getAllWindows().length) {
+        showMainWindow()
     } else {
         createWindow().then()
     }

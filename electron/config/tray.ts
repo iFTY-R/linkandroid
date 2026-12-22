@@ -3,7 +3,7 @@ import {existsSync} from 'node:fs'
 import {AppConfig} from '../../src/config'
 import {isMac, isWin} from '../lib/env'
 import {extraResolve} from '../lib/env'
-import {AppRuntime} from '../mapi/env'
+import {showMainWindow} from '../mapi/env'
 import {Events} from '../mapi/event/main'
 import {TrayDevices} from '../mapi/tray/main'
 import {trayPath} from './icon'
@@ -30,15 +30,11 @@ const getTrayImage = () => {
 }
 
 const showApp = () => {
-    if (!AppRuntime.mainWindow) {
-        return
-    }
     if (isMac) {
         app.dock.show()
         app.focus({steal: true})
     }
-    AppRuntime.mainWindow.show()
-    AppRuntime.mainWindow.focus()
+    showMainWindow()
 }
 
 const quitApp = () => {

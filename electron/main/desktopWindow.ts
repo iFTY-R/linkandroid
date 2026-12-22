@@ -3,6 +3,7 @@ import {logoPath} from '../config/icon'
 import {t} from '../config/lang'
 import {WindowConfig} from '../config/window'
 import {ConfigMain} from '../mapi/config/main'
+import {showMainWindow} from '../mapi/env'
 import Log from '../mapi/log/main'
 
 const {initWidth, initHeight, minWidth, minHeight} = WindowConfig
@@ -106,9 +107,7 @@ function floatingIcon(main: BrowserWindow) {
             if (mouse.clickCount === 2) {
                 grab = undefined
                 if (process.platform === 'darwin') app.dock.show()
-                if (main.isMinimized()) main.restore()
-                main.show()
-                main.focus()
+                showMainWindow()
             } else {
                 grab = {x: mouse.x, y: mouse.y}
             }

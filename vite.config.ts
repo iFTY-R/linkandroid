@@ -26,6 +26,7 @@ export default defineConfig(({command}) => {
     const minify = isBuild && !process.env.VSCODE_DEBUG;
 
     const buildId = dayjs().tz("Asia/Shanghai").format("YYYYMMDDHHmmss");
+    const debugUrl = process.env.VSCODE_DEBUG ? new URL(pkg.debug.env.VITE_DEV_SERVER_URL) : null;
 
     const externalPackages = [
         ...Object.keys("dependencies" in pkg ? pkg.dependencies : {}),
@@ -196,17 +197,18 @@ export default defineConfig(({command}) => {
         define: {
             __BUILD_ID__: JSON.stringify(buildId),
         },
-        server:
-            process.env.VSCODE_DEBUG
-                ? (() => {
-                      const url = new URL(pkg.debug.env.VITE_DEV_SERVER_URL);
-                      return {
-                          host: url.hostname,
-                          port: +url.port,
-                      };
-                  })()
-                : {
-                      port: 53072,
-                  },
+        server: {
+            ...(debugUrl ? { host: debugUrl.hostname, port: +debugUrl.port } : { port: 53072 }),
+            // Windows 上递归监听构建副本和便携 Python 会长时间阻塞首屏模块请求。
+            watch: {
+                ignored: [
+                    "**/_temp/**",
+                    "**/env/task/_aienv/**",
+                    "**/env/task/_cache/**",
+                    "**/dist-electron/**",
+                    "**/dist-release/**",
+                ],
+            },
+        },
     };
 });

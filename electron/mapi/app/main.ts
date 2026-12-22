@@ -11,7 +11,7 @@ import {isDev, isMac, platformArch, platformName, platformUUID, platformVersion}
 import {preloadDefault, rendererDistPath} from '../../lib/env-main'
 import {Page} from '../../page'
 import {ConfigMain} from '../config/main'
-import {AppRuntime} from '../env'
+import {AppRuntime, showMainWindow} from '../env'
 import {Events} from '../event/main'
 import {Files} from '../file/main'
 import Apps from './index'
@@ -160,11 +160,7 @@ const windowOpen = async (
     },
 ) => {
     if (!name || name === 'main') {
-        const main = AppRuntime.mainWindow
-        if (!main || main.isDestroyed()) return
-        if (main.isMinimized()) main.restore()
-        main.show()
-        main.focus()
+        showMainWindow()
         return
     }
     return Page.open(name, option)

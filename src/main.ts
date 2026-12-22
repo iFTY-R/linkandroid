@@ -38,6 +38,8 @@ const logRendererError = (label: string, data: any = null) => {
 logRendererInfo('boot', {
     href: location.href,
     ua: navigator.userAgent,
+    // 从导航开始到入口模块及其静态依赖执行完毕前的等待时间。
+    elapsedMs: Math.round(performance.now()),
 })
 
 // Registered before mount on purpose: startup / mount errors are the most
