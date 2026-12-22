@@ -2,6 +2,7 @@ import {BrowserWindow, screen, type Rectangle, type WebContents} from 'electron'
 import {join} from 'node:path'
 import {MAIN_DIST, rendererLoadPath} from '../lib/env-main'
 import type {AutomationCommand, AutomationEvent} from '../../src/types/MirrorAutomation'
+import {debugProblem, ruleProblem} from '../../src/lib/mirrorRuleSchema'
 
 /** 在工作区内优先靠右，空间不足时换边或缩窄。横排快捷栏不占侧向宽度。 */
 export function automationBounds(mirror: Rectangle, bar: Rectangle, area: Rectangle, preferred: number): Rectangle {
@@ -87,8 +88,40 @@ export function openMirrorAutomation(owner: WebContents, id: string, closed: () 
             preferred = command.width === 540 ? 540 : 380
             return layout()
         } else if (!ready || !expanded || !win.isVisible()) return
-        if (!['ready', 'list', 'load', 'generate', 'run', 'stop', 'save', 'inspect'].includes(command.type)) return
+        if (!['ready', 'list', 'load', 'generate', 'run', 'stop', 'save', 'inspect', 'hongguo',
+            'rules', 'saveRule', 'removeRule', 'startRule', 'generateRule', 'debugRule', 'debugControl'].includes(command.type)) return
+        if (command.type === 'debugRule') {
+            const message = debugProblem(command)
+            if (message) {
+                contents.send('automation:event', {type: 'debugProgress', requestId: command.requestId, stage: 'failed', message})
+                return
+            }
+        }
+        if (command.type === 'debugControl' && (typeof command.requestId !== 'string' ||
+            !['pause', 'next', 'continue'].includes(command.operation))) return
+        if (command.type === 'generateRule') {
+            const {requestId, prompt, draft} = command
+            if (typeof requestId !== 'string' || !requestId || requestId.length > 80) return
+            let error = ''
+            if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 4000) error = '请填写 1 至 4000 字的规则需求'
+            else if (draft?.template !== 'custom') error = 'AI 编辑仅支持自定义规则'
+            else error = ruleProblem(draft, 'generate')
+            if (error) {
+                contents.send('automation:event', {type: 'ruleGenerated', requestId, error})
+                return
+            }
+        }
+        if ((command.type === 'removeRule' || command.type === 'startRule') && typeof command.id !== 'string') return
+        if (command.type === 'saveRule') {
+            const message = ruleProblem(command.rule)
+            if (message) {
+                contents.send('automation:event', {type: 'error', action: 'saveRule', message})
+                return
+            }
+        }
         if (command.type === 'load' && !Number.isSafeInteger(command.id)) return
+        if (command.type === 'inspect' && command.purpose !== undefined && command.purpose !== 'rule') return
+        if (command.type === 'hongguo' && command.autoResume !== undefined && typeof command.autoResume !== 'boolean') return
         if ((command.type === 'run' || command.type === 'save' || command.type === 'generate') &&
             typeof command.code !== 'string') return
         if (command.type === 'generate' && typeof command.prompt !== 'string') return

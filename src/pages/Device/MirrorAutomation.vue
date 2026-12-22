@@ -2,10 +2,14 @@
 import {computed, nextTick, onBeforeUnmount, onMounted, ref} from 'vue'
 import CodeEditor from '../../components/common/CodeEditor.vue'
 import {buildLineDiff} from '../../lib/diff'
-import {maxSelectedControls, type AutomationEvent, type ScreenSnapshot} from '../../types/MirrorAutomation'
+import {
+    maxSelectedControls, type AutomationCommand, type AutomationEvent, type GenerateRuleCommand,
+    type MirrorRule, type RuleReply, type ScreenSnapshot, type RuleDebugRequest, type RuleDebugControl,
+} from '../../types/MirrorAutomation'
+import MirrorRules from './MirrorRules.vue'
 
 const bridge = window.automation
-const tab = ref<'assistant' | 'script' | 'logs'>('assistant')
+const tab = ref<'assistant' | 'script' | 'rules' | 'logs'>('assistant')
 const device = ref('')
 const tasks = ref<Array<{id: number; name: string}>>([])
 const notice = ref('')
@@ -20,7 +24,17 @@ const saved = ref({name: exampleName, code: exampleCode})
 const dirty = computed(() => saved.value.name !== name.value || saved.value.code !== code.value)
 let saving: {name: string; code: string} | undefined
 const prompt = ref('')
-const pending = ref<'generate' | 'load' | 'save' | 'inspect' | null>(null)
+type RuleCommand = Extract<AutomationCommand, {type: 'rules' | 'saveRule' | 'removeRule' | 'startRule'}>
+const pending = ref<'generate' | 'load' | 'save' | 'inspect' | 'debugRule' | RuleCommand['type'] | null>(null)
+const debugId = ref('')
+const debugPaused = ref(false)
+const rules = ref<MirrorRule[]>([])
+const ruleEditor = ref<InstanceType<typeof MirrorRules>>()
+const ruleReply = ref<RuleReply>()
+const rulesLoaded = ref(false)
+const rulesUnavailable = ref('')
+const savedRevision = ref(0)
+const runningRuleId = ref('')
 const proposal = ref<{code: string; name?: string} | null>(null)
 const changes = computed(() => proposal.value ? buildLineDiff(code.value, proposal.value.code) : [])
 const busy = computed(() => !!pending.value || !device.value)
@@ -33,10 +47,20 @@ const labels = {
 const status = ref<keyof typeof labels>('idle')
 const active = computed(() => ['preparing', 'running', 'stopping'].includes(status.value))
 const runningName = ref('')
+// 内置监听复用试跑的停止与日志入口，切换标签和收起侧窗时保留声音状态。
+const monitoring = ref(false)
+// 上滑仅在用户事先勾选的监听周期中启用，停止后清除，避免下次误触。
+const autoResume = ref(false)
+const monitorMessage = ref('')
+const muted = ref(false)
 const screen = ref<ScreenSnapshot>()
 const inspecting = ref(false)
 const search = ref('')
 const selected = ref<number[]>([])
+// 两个生成入口只发送勾选索引，控件内容由持有快照的主窗核实。
+const selection = computed(() => screen.value && selected.value.length
+    ? {capturedAt: screen.value.capturedAt, indices: [...selected.value]}
+    : undefined)
 const visibleControls = computed(() => {
     const query = search.value.trim().toLowerCase()
     return screen.value?.controls.map((control, index) => ({control, index})).filter(({control}) =>
@@ -58,15 +82,19 @@ function resize() {
     bridge.send({type: 'resize', width: wide.value ? 540 : 380})
 }
 
-function inspect() {
+function inspect(purpose?: 'rule') {
     if (busy.value || active.value) return
     clearFeedback()
+    pending.value = 'inspect'
+    if (purpose === 'rule') {
+        bridge.send({type: 'inspect', purpose})
+        return
+    }
     // 刷新后相同序号可能指向其他控件，旧选择立即作废。
     screen.value = undefined
     selected.value = []
     search.value = ''
     inspecting.value = true
-    pending.value = 'inspect'
     bridge.send({type: 'inspect'})
 }
 
@@ -91,10 +119,18 @@ function generate() {
     if (!canGenerate.value) return
     clearFeedback()
     pending.value = 'generate'
-    const selection = screen.value && selected.value.length
-        ? {capturedAt: screen.value.capturedAt, indices: [...selected.value]}
-        : undefined
-    bridge.send({type: 'generate', code: code.value, prompt: prompt.value.trim(), selection})
+    bridge.send({type: 'generate', code: code.value, prompt: prompt.value.trim(), selection: selection.value})
+}
+
+function openRuleAssistant() {
+    clearFeedback()
+    tab.value = 'rules'
+    notice.value = ruleEditor.value?.openAssistant(prompt.value) || ''
+}
+
+function generateRule(command: GenerateRuleCommand) {
+    clearFeedback()
+    bridge.send(command)
 }
 
 function load(id: number) {
@@ -138,9 +174,42 @@ function run() {
     bridge.send({type: 'run', code: code.value})
 }
 
+function startMonitor() {
+    if (active.value || busy.value) return
+    clearFeedback()
+    monitoring.value = true
+    muted.value = false
+    monitorMessage.value = '正在启动监听'
+    runningName.value = autoResume.value ? '红果广告静音与续播' : '红果广告静音'
+    status.value = 'preparing'
+    follow.value = true
+    bridge.send({type: 'hongguo', autoResume: autoResume.value})
+}
+
 function stop() {
     status.value = 'stopping'
     bridge.send({type: 'stop'})
+}
+
+function requestRule(command: RuleCommand) {
+    if (busy.value) return
+    clearFeedback()
+    pending.value = command.type
+    bridge.send(command)
+}
+
+function debugRule(command: RuleDebugRequest | RuleDebugControl) {
+    if (command.type === 'debugRule') {
+        if (busy.value || active.value) return
+        clearFeedback()
+        debugId.value = command.requestId
+        debugPaused.value = false
+        monitorMessage.value = ''
+        pending.value = 'debugRule'
+        runningName.value = '规则调试 · ' + command.draft.name
+        follow.value = true
+    }
+    bridge.send(command)
 }
 
 function showLatest() {
@@ -159,6 +228,22 @@ function appendLog(message: string, level: string) {
 
 function receive(event: AutomationEvent) {
     switch (event.type) {
+        case 'debugProgress':
+            if (event.requestId !== debugId.value) return
+            ruleEditor.value?.receiveDebug(event)
+            debugPaused.value = event.stage === 'paused'
+            appendLog(event.message, event.stage === 'failed' ? 'error' : 'system')
+            if (['failed', 'stopped', 'miss', 'done'].includes(event.stage)) {
+                if (pending.value === 'debugRule') pending.value = null
+                debugId.value = ''
+            }
+            break
+        case 'ruleScreen':
+            if (pending.value === 'inspect') {
+                pending.value = null
+                ruleEditor.value?.receiveScreen(event.snapshot)
+            }
+            break
         case 'screen':
             pending.value = null
             screen.value = event.snapshot
@@ -168,6 +253,29 @@ function receive(event: AutomationEvent) {
             break
         case 'list':
             tasks.value = event.tasks
+            break
+        case 'rules':
+            rulesLoaded.value = true
+            rulesUnavailable.value = event.unavailable || ''
+            rules.value = event.rules
+            if (event.saved) {
+                savedRevision.value++
+                notice.value = pending.value === 'removeRule' ? '规则已删除' : '规则已保存'
+            }
+            if (pending.value === 'rules' || event.saved) pending.value = null
+            break
+        case 'ruleStarted':
+            // 侧窗可能在重投自动监听之后才打开，执行参数以宿主实际取得的规则为准。
+            if (pending.value === 'startRule') pending.value = null
+            runningRuleId.value = event.rule.id
+            runningName.value = event.rule.name
+            // 通用规则与红果监听共用停止按钮，但不能把红果快捷开关标记为开启。
+            monitoring.value = event.rule.template === 'hongguo'
+            if (event.rule.template === 'hongguo') autoResume.value = event.rule.autoResume
+            muted.value = false
+            monitorMessage.value = '正在启动监听'
+            status.value = 'preparing'
+            tab.value = 'rules'
             break
         case 'loaded':
             pending.value = null
@@ -179,21 +287,44 @@ function receive(event: AutomationEvent) {
             if (event.code === code.value) notice.value = 'AI 返回的脚本与当前草稿一致'
             else proposal.value = {code: event.code}
             break
+        case 'ruleGenerated':
+            ruleReply.value = event
+            break
         case 'saved':
             pending.value = null
             if (saving) saved.value = saving
             saving = undefined
             notice.value = '已新建手动任务「' + event.name + '」'
             break
+        case 'ruleProgress':
+        case 'hongguo':
+            monitorMessage.value = event.message
+            muted.value = event.muted
+            appendLog(event.message, 'system')
+            break
         case 'status':
             status.value = event.status
-            if (event.status === 'preparing') appendLog('开始试跑 · ' + runningName.value, 'system')
-            else if (!active.value) appendLog('试跑' + labels[event.status], 'system')
+            if (event.status === 'preparing') appendLog('开始运行 · ' + runningName.value, 'system')
+            else if (!active.value) {
+                if (pending.value === 'startRule') pending.value = null
+                appendLog(runningName.value + ' · ' + labels[event.status], 'system')
+                if (monitoring.value && event.status === 'success') notice.value = '已离开红果短剧，监听结束'
+                if (runningRuleId.value && !monitoring.value && event.status === 'success') notice.value = monitorMessage.value
+                if (monitoring.value) autoResume.value = false
+                runningRuleId.value = ''
+                monitoring.value = false
+            }
             break
         case 'log':
             appendLog(event.message, event.level)
             break
         case 'error':
+            if (event.action === 'hongguo' || event.action === 'startRule') appendLog(event.message, 'error')
+            if ((event.action === 'hongguo' || event.action === 'run') && status.value === 'preparing' && !runningRuleId.value) {
+                status.value = 'failed'
+                monitoring.value = false
+                autoResume.value = false
+            }
             if (event.action === 'inspect') inspecting.value = false
             if (event.action === 'save') saving = undefined
             if (pending.value === event.action) pending.value = null
@@ -226,13 +357,18 @@ onBeforeUnmount(() => unsubscribe?.())
         <div class="device">
             <i-lucide-smartphone />
             <span class="truncate" :title="device">{{ device || '正在连接设备…' }}</span>
-            <span role="status" :class="['status', status]">{{ labels[status] }}</span>
+            <span role="status" :class="['status', status]">
+                {{ debugPaused && status === 'running' ? '已暂停' :
+                    (monitoring || runningRuleId) && status === 'running' ? (muted ? '已静音' : '监听中') :
+                    tab === 'rules' && status === 'idle' ? '空闲' : labels[status] }}
+            </span>
         </div>
         <nav>
             <button :aria-pressed="tab === 'assistant'" @click="tab = 'assistant'">
                 <i-lucide-bot />AI 助手<span v-if="proposal" class="dot" />
             </button>
             <button :aria-pressed="tab === 'script'" @click="tab = 'script'"><i-lucide-code />脚本</button>
+            <button :aria-pressed="tab === 'rules'" @click="tab = 'rules'"><i-lucide-list-checks />规则</button>
             <button :aria-pressed="tab === 'logs'" @click="tab = 'logs'; showLatest()">
                 <i-lucide-terminal />运行日志
             </button>
@@ -258,7 +394,7 @@ onBeforeUnmount(() => unsubscribe?.())
             <div class="bar">
                 <button @click="inspecting = false"><i-lucide-chevron-left />返回</button>
                 <strong>当前界面</strong>
-                <button :disabled="busy || active" @click="inspect"><i-lucide-refresh-cw />重读</button>
+                <button :disabled="busy || active" @click="inspect()"><i-lucide-refresh-cw />重读</button>
             </div>
             <p v-if="!screen" class="reading" role="status">正在读取当前设备的界面控件…</p>
             <template v-else>
@@ -297,11 +433,30 @@ onBeforeUnmount(() => unsubscribe?.())
         </section>
         <section v-else-if="tab === 'assistant'">
             <div class="scroll library">
+                <button class="file hongguo" role="switch" :aria-checked="monitoring" aria-label="红果广告静音"
+                    :disabled="monitoring ? status === 'stopping' : busy || active"
+                    @click="monitoring ? stop() : startMonitor()">
+                    <i-lucide-volume-x />
+                    <span>红果广告静音<small>仅静音本次投屏，必要时本地识别画面</small></span>
+                    <i class="switch" aria-hidden="true" />
+                </button>
+                <label class="resume-option">
+                    <input type="checkbox" v-model="autoResume" :disabled="active" />
+                    <span>广告后自动上滑续播<small>{{ monitoring
+                        ? (autoResume ? '出现续看提示后，每段最多上滑一次' : '停止监听后可修改')
+                        : '先勾选，再开启红果广告静音' }}</small></span>
+                </label>
                 <button class="file inspect" :disabled="busy || active"
                     @click="screen ? inspecting = true : inspect()">
                     <i-lucide-eye />
                     <span class="truncate">{{ screen ? screen.package : '读取当前界面' }}</span>
                     {{ pending === 'inspect' ? '读取中…' : screen ? '查看控件' : '本地预览' }}
+                    <i-lucide-chevron-right />
+                </button>
+                <button class="file inspect" :disabled="busy || !rulesLoaded" @click="openRuleAssistant">
+                    <i-lucide-bot />
+                    <span class="truncate">AI 编写规则</span>
+                    {{ prompt.trim() ? '带入下方需求' : '进入规则编辑' }}
                     <i-lucide-chevron-right />
                 </button>
                 <h2>当前草稿</h2>
@@ -345,6 +500,14 @@ onBeforeUnmount(() => unsubscribe?.())
             </div>
             <CodeEditor v-model="code" language="python" height="100%" />
         </section>
+        <MirrorRules ref="ruleEditor" v-show="tab === 'rules'" :rules="rules" :running-id="runningRuleId" :active="active"
+            @inspect="inspect('rule')" @debug="debugRule"
+            :current-package="screen?.package" :selection="selection" :reply="ruleReply" @generate="generateRule"
+            :busy="busy || !rulesLoaded" :saving="pending === 'saveRule' || pending === 'removeRule'"
+            :unavailable="rulesUnavailable" :saved-revision="savedRevision"
+            @save="rule => requestRule({type: 'saveRule', rule})" @remove="id => requestRule({type: 'removeRule', id})"
+            @start="id => requestRule({type: 'startRule', id})" @logs="tab = 'logs'; showLatest()"
+            @reload="requestRule({type: 'rules'})" />
         <section v-if="tab === 'logs'" class="logs">
             <div class="bar">
                 <label><input v-model="follow" type="checkbox" @change="showLatest" />跟随输出</label>
@@ -358,8 +521,9 @@ onBeforeUnmount(() => unsubscribe?.())
             </div>
         </section>
 
-        <footer v-if="active || tab !== 'assistant'">
-            <span class="truncate">{{ active ? runningName : name || '未命名脚本' }}</span>
+        <footer v-if="active || tab === 'script' || tab === 'logs'">
+            <span v-if="monitoring || runningRuleId || (debugId && monitorMessage)" class="monitor-status" role="status">{{ monitorMessage }}</span>
+            <span v-else class="truncate">{{ active ? runningName : name || '未命名脚本' }}</span>
             <button v-if="active" class="stop" :disabled="status === 'stopping'" @click="stop">
                 <i-lucide-square />停止
             </button>
@@ -417,7 +581,10 @@ button.primary:enabled:hover { color: #102139; background: #b5dcff; }
 button.stop { color: #ff9c9c; background: #4b2d35; }
 button.stop:enabled:hover { color: #ffcece; background: #6d3640; }
 nav { gap: 0; border-block: 1px solid var(--line); }
-nav button { flex: 1; height: 37px; border-radius: 0; }
+nav button { flex: 1 0 auto; height: 37px; border-radius: 0; padding: 0 4px; gap: 4px; }
+@media (max-width: 350px) {
+    nav button svg { display: none; }
+}
 nav button[aria-pressed=true] { color: var(--accent); box-shadow: inset 0 -2px var(--accent); }
 .status { display: flex; align-items: center; gap: 5px; }
 .status::before, .dot { content: ''; border-radius: 50%; width: 6px; height: 6px; background: currentColor; }
@@ -437,6 +604,15 @@ p { margin: 0; line-height: 1.8; }
 .file { width: 100%; padding: 8px; color: var(--muted); font-size: 12px; }
 .file span { color: #e2e7f0; font-size: 13px; }
 .file.current { color: var(--accent); background: #293548; }
+.hongguo { margin-top: 10px; background: #252d39; white-space: normal; text-align: left; }
+.hongguo[aria-checked=true] { color: var(--accent); background: #293548; }
+.hongguo small, .resume-option small { display: block; font-size: 12px; color: var(--muted); }
+.resume-option { padding: 7px 8px; font-size: 13px; }
+.resume-option input { margin: 0; accent-color: var(--accent); }
+.switch { display: flex; width: 32px; padding: 3px; border-radius: 12px; background: #596577; box-sizing: border-box; }
+.switch::after { content: ''; width: 13px; height: 13px; border-radius: 50%; background: white; }
+[aria-checked=true] .switch { justify-content: flex-end; background: #287fc6; }
+.monitor-status { color: var(--accent); overflow-wrap: anywhere; max-height: 54px; overflow: auto; }
 .composer { margin: 10px 12px 12px; border-radius: 9px; border: 1px solid #465369; background: #272f3b; }
 .composer:focus-within { border-color: var(--accent); }
 textarea {

@@ -78,6 +78,7 @@ const styles = `<style>
 .la-tools a.la-recording { color: #ff7479; background: #f044501e; }
 .la-tools a.la-recording:hover { background: #f044503d; }
 .la-tools a[href$="/automation"] { color: #9dcbff; }
+.la-tools.la-running a[href$="/automation"] { color: #6ddfb6; background: #21453f; }
 .la-tools.la-compact { width: ${handleWidth}px; display: grid; align-items: center; background: transparent; }
 .la-tools.la-compact a { width: 100%; height: min(${handleLength}px, 100cqh); border-radius: 0 6px 6px 0; }
 .la-tools.la-compact.la-left a { border-radius: 6px 0 0 6px; }
@@ -154,6 +155,7 @@ export function toolbarHtml(options: ToolbarOptions): string {
 
     const side = [
         left && 'la-left', options.horizontal && 'la-row', labels.automation && 'la-automation',
+        options.automationRunning && 'la-running',
         !nativeActions && !embedded && !collapsed && 'la-single',
     ].filter(Boolean).join(' ')
     if (collapsed) return `${styles}<div class="la-tools la-compact ${side}">${button('expand')}</div>`
