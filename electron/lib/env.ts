@@ -1,4 +1,4 @@
-import {execSync} from 'child_process'
+import {execFileSync, execSync} from 'child_process'
 import {resolve} from 'node:path'
 import fs from 'node:fs'
 import os from 'os'
@@ -47,14 +47,8 @@ export const platformVersion = () => {
     if (null === platformVersionCache) {
         const functionList: any[] = []
         if (isWin) {
-            functionList.push(() => execSync('wmic os get Version').toString().split('\n')[1].trim())
-            functionList.push(() =>
-                execSync(
-                    'powershell -command "(Get-ItemProperty \'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\').ReleaseId"',
-                )
-                    .toString()
-                    .trim(),
-            )
+            // 直接获取系统版本，避免启动时调用可选的 WMIC 或将 ReleaseId 当作版本号。
+            functionList.push(() => os.release())
         } else if (isMac) {
             functionList.push(() => execSync('sw_vers -productVersion').toString().trim())
         } else if (isLinux) {
@@ -86,9 +80,18 @@ export const platformUUID = () => {
     if (null === platformUUIDCache) {
         const functionList: any[] = []
         if (isWin) {
-            functionList.push(() => execSync('wmic csproduct get UUID').toString().split('\n')[1].trim())
+            // 沿用 Win32_ComputerSystemProduct 的设备标识。捕获子进程输出，避免系统编码的报错写入 UTF-8 终端。
             functionList.push(() =>
-                execSync('powershell -command "(Get-WmiObject Win32_ComputerSystemProduct).UUID"').toString().trim(),
+                execFileSync(
+                    'powershell.exe',
+                    [
+                        '-NoProfile',
+                        '-NonInteractive',
+                        '-Command',
+                        '(Get-CimInstance -ClassName Win32_ComputerSystemProduct -ErrorAction Stop).UUID',
+                    ],
+                    {encoding: 'utf8', windowsHide: true, timeout: 5000, stdio: 'pipe'},
+                ).trim(),
             )
         } else if (isMac) {
             functionList.push(() =>
