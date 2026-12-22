@@ -1,5 +1,6 @@
 import {ComputedRef} from 'vue'
 import type {MirrorControls} from '../../electron/lib/shortcutProfiles'
+import type {AdAudioEvent, AdAudioSession} from './MirrorAutomation'
 
 export enum EnumDeviceStatus {
     WAIT_CONNECTING = 'waitConnecting',
@@ -55,6 +56,7 @@ export type MirrorToolbarOptions = {
     labels: Record<string, string>
     collapsed: boolean
     recording: boolean
+    automationRunning?: boolean
     nativeActions: boolean
 }
 
@@ -67,6 +69,8 @@ export type ShellController = {
     mirrorId?: string
     /** 只保留与声音有关的启动参数，区分正在使用的配置和下次启动偏好。 */
     audioArgs?: string[]
+    /** 只允许当前主屏控制器启动对应的进程音频会话。 */
+    startAdAudio?: (notify: (event: AdAudioEvent) => void) => AdAudioSession
     /** 投屏启动时实际指定的 MOD，缺省表示沿用客户端默认值。 */
     shortcutModifier?: string
     /** 仅本次 Windows 主屏会话持有，重投时从默认开关重新创建。 */

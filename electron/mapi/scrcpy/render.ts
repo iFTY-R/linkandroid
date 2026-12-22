@@ -12,6 +12,8 @@ import {createSessionKeys} from './sessionKeys'
 import {watchMirrorKeys} from './mirrorKeys'
 import {createMirrorCapture, createMirrorWindow} from './window'
 import {createToolbar} from './toolbar'
+import {startAdAudio} from './adAudio'
+import type {AdAudioSession} from '../../../src/types/MirrorAutomation'
 import {shortcutModifier} from '../../lib/shortcutKeys'
 
 export type ScrcpyApp = {
@@ -173,9 +175,10 @@ const mirror = async (
     const extra = option.args || []
     const args = ['--serial', serial, '--window-title', option.title || 'LinkAndroid', ...extra]
     const input: Pick<ShellController,
-        'setMirrorControls' | 'sendMirrorText' | 'pasteMirrorText' | 'setToolbar' | 'invokeToolbar'
+        'setMirrorControls' | 'sendMirrorText' | 'pasteMirrorText' | 'setToolbar' | 'invokeToolbar' | 'startAdAudio'
     > = {}
     let toolbar: ReturnType<typeof createToolbar> | undefined
+    let adAudio: AdAudioSession | undefined
     let disposed = false
     let stopInput: (() => void) | undefined
     let stopKeys: (() => void) | undefined
@@ -183,6 +186,7 @@ const mirror = async (
     const dispose = () => {
         if (disposed) return
         disposed = true
+        void adAudio?.close()
         toolbar?.dispose()
         stopInput?.()
         stopKeys?.()
@@ -236,7 +240,23 @@ const mirror = async (
         if (mirrorId && (primary || virtual) && !nativePanel && !disabled) {
             toolbar = createToolbar(controller.pid, controller.started, mirrorId, shortcutModifier(extra))
             input.setToolbar = toolbar.setToolbar
-            if (primary) input.invokeToolbar = toolbar.invokeToolbar
+            if (primary) {
+                input.invokeToolbar = toolbar.invokeToolbar
+                const pid = controller.pid
+                input.startAdAudio = (notify) => {
+                    if (!current() || adAudio) throw new Error('当前投屏音频不可用或正在恢复')
+                    const session = startAdAudio(pid, controller.started, notify)
+                    adAudio = session
+                    return {
+                        update: session.update,
+                        async close() {
+                            const restored = await session.close()
+                            if (adAudio === session) adAudio = undefined
+                            return restored
+                        },
+                    }
+                }
+            }
         }
         if (primary && mirrorId) {
             const text = createMirrorText(serial, current)
